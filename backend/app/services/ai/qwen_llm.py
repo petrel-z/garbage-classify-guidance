@@ -114,3 +114,29 @@ async def call_with_schema(
     raise LLMValidationError(
         f"LLM 输出经 {max_retries + 1} 次校验仍不合格: {last_err}"
     )
+
+
+from app.services.ai.prompts import NORMALIZE_PROMPT
+from app.schemas.llm_outputs import NormalizationOutput
+
+
+async def normalize_names(
+    raw_names: list[str], city_id: int
+) -> NormalizationOutput:
+    """② 名称规范化（设计文档 §6.2.②）。
+
+    输入：用户原文（或 VL 识别结果）的物品名列表
+    输出：与输入等长的 canonical_names
+
+    注：city_id 当前未注入 prompt（M3 schema 不依赖城市）。
+    留参是为 M7 将来按城市做差异化规范化（如方言）预留接口。
+    """
+    if not raw_names:
+        raise ValueError("raw_names 不能为空")
+    if len(raw_names) > 10:
+        raise ValueError("raw_names 最多 10 个（schema 上限）")
+
+    user_block = "\n".join(f"- {name}" for name in raw_names)
+    prompt = NORMALIZE_PROMPT + f"\n\n本次输入：\n{user_block}"
+
+    return await call_with_schema(prompt, NormalizationOutput)

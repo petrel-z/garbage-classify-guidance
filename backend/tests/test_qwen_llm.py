@@ -116,3 +116,40 @@ def test_call_with_schema_upstream_500_raises(mock_qwen):
 
     with pytest.raises(LLMUpstreamError):
         await_call_of(call_with_schema, prompt="x", schema_model=NormalizationOutput)
+
+
+# ===== M4.3 normalize_names =====
+
+from app.services.ai.qwen_llm import normalize_names
+
+
+def test_normalize_names_uses_llm_with_prompt(mock_qwen):
+    """normalize_names 必须把 raw_names 注入 NORMALIZE_PROMPT，再走 call_with_schema。"""
+    from app.services.ai.prompts import NORMALIZE_PROMPT
+
+    mock_qwen.set_responses([httpx.Response(200, json={
+        "choices": [{"message": {
+            "content": '{"canonical_names": ["苹果核", "塑料袋"]}'
+        }}]
+    })])
+
+    # 走统一的 await 助手（同步测试里套 asyncio.run）
+    result = await_call_of(normalize_names, ["吃剩的苹果核", "塑料袋"], city_id=1)
+
+    assert result.canonical_names == ["苹果核", "塑料袋"]
+    # 验证 prompt 里有 raw_names
+    sent = json.loads(mock_qwen.calls[0].content)["messages"][0]["content"]
+    assert "吃剩的苹果核" in sent
+    assert "规范化" in sent
+
+
+def test_normalize_names_empty_input_raises():
+    """空列表不允许（schema min_length=1）。"""
+    with pytest.raises(ValueError):
+        await_call_of(normalize_names, [], city_id=1)
+
+
+def test_normalize_names_too_long_input_raises():
+    """raw_names > 10 触发 ValueError（schema 上限）。"""
+    with pytest.raises(ValueError):
+        await_call_of(normalize_names, [f"x{i}" for i in range(11)], city_id=1)
