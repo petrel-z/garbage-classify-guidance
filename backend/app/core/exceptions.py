@@ -69,3 +69,61 @@ class UpstreamError(BizError):
     """通义 / OSS 等第三方不可用。"""
     code = 5030
     http_status = 503
+
+
+# ===== 统一异常处理 =====
+
+import logging
+from typing import TYPE_CHECKING
+
+from fastapi import Request
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+if TYPE_CHECKING:
+    from fastapi import FastAPI
+
+logger = logging.getLogger(__name__)
+
+
+def register_exception_handlers(app: "FastAPI") -> None:
+    """注册全局异常处理器。所有响应统一为 {code, message, request_id, detail}。"""
+
+    @app.exception_handler(BizError)
+    async def _biz_handler(request: Request, exc: BizError) -> JSONResponse:
+        request_id = getattr(request.state, "request_id", "")
+        return JSONResponse(
+            status_code=exc.http_status,
+            content=exc.to_response(request_id),
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        """FastAPI / Starlette 自身抛的 HTTPException（如 405）也包成业务码。"""
+        request_id = getattr(request.state, "request_id", "")
+        code_map = {401: 4010, 403: 4030, 404: 4040}
+        code = code_map.get(exc.status_code, 5000)
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "code": code,
+                "message": str(exc.detail),
+                "request_id": request_id,
+                "detail": {},
+            },
+        )
+
+    @app.exception_handler(Exception)
+    async def _unhandled_handler(request: Request, exc: Exception) -> JSONResponse:
+        """未捕获异常 = 5000。不暴露内部堆栈。"""
+        request_id = getattr(request.state, "request_id", "")
+        logger.exception("unhandled exception", exc_info=exc)
+        return JSONResponse(
+            status_code=500,
+            content={
+                "code": 5000,
+                "message": "服务异常，请稍后重试",
+                "request_id": request_id,
+                "detail": {},
+            },
+        )
