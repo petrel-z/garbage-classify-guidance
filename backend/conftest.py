@@ -10,6 +10,8 @@ def _ensure_minimal_env() -> None:
         "MYSQL_DATABASE": "garbage_classify_test",
         "MYSQL_USER": "test-app",
         "MYSQL_PASSWORD": "test-app-pw",
+        "MYSQL_HOST": "127.0.0.1",
+        "MYSQL_PORT": "3306",
         "REDIS_URL": "redis://localhost:6379/15",
         "JWT_SECRET_USER": "u" * 32,
         "JWT_SECRET_ADMIN": "a" * 32,
@@ -24,3 +26,8 @@ def _ensure_minimal_env() -> None:
 
 
 _ensure_minimal_env()
+
+
+# Re-export DB fixtures so they're visible to all test files (conftest_db.py
+# 在 tests/ 子目录下时 pytest 只在该子目录下可见；放这里全局可见）。
+from tests.conftest_db import engine, db_session  # noqa: E402, F401

@@ -24,7 +24,9 @@ class Settings(BaseSettings):
     MYSQL_DATABASE: str
     MYSQL_USER: str
     MYSQL_PASSWORD: str
-    DATABASE_URL: str = ""  # 由 main.py 在启动时根据以上 4 个字段拼出来
+    MYSQL_HOST: str = "127.0.0.1"
+    MYSQL_PORT: int = 3306
+    DATABASE_URL: str = ""  # 优先；为空时由 app.db.session 用上面 6 个字段拼出来
 
     # ===== Redis =====
     REDIS_URL: str

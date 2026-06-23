@@ -104,8 +104,6 @@ def reset_redis_client() -> None:
     _redis_client = None
 
 
-# ===== DB Session 占位（M3 替换）=====
+# ===== DB Session（真实实现在 app.db.session；这里 re-export 方便依赖注入）=====
 
-def get_db():  # pragma: no cover
-    """DB session 依赖。M3 会替换为真实的 SQLAlchemy Session。"""
-    raise NotImplementedError("get_db() 由 M3 实现并替换")
+from app.db.session import get_db as get_db  # noqa: E402, F401

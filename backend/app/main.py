@@ -1,11 +1,14 @@
 """FastAPI 入口。"""
 import logging
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
+from app.db.session import get_db
+from app.repositories import city_repo
 from app.utils.logger import RequestIDMiddleware, configure_logging
 
 
@@ -17,8 +20,8 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title="智能垃圾分类指导系统",
-        version="0.2.0",
-        description="拍照/文字查垃圾分类 — M2 后端基础设施",
+        version="0.3.0",
+        description="拍照/文字查垃圾分类 — M3 数据库与数据访问",
     )
 
     # CORS：开发期全放开；M8 会收紧到白名单
@@ -49,7 +52,23 @@ def create_app() -> FastAPI:
             "request_id": request.state.request_id,
         }
 
-    logger.info("app ready", extra={"version": "0.2.0"})
+    @app.get("/api/v1/cities")
+    def list_cities(
+        request: Request,
+        db: Session = Depends(get_db),
+    ) -> dict:
+        """M3 烟测端点：返回 enabled 城市列表（分页交给 M5）。"""
+        return {
+            "code": 2000,
+            "message": "ok",
+            "request_id": getattr(request.state, "request_id", ""),
+            "data": [
+                {"id": c.id, "name": c.name, "code": c.code}
+                for c in city_repo.list_enabled(db)
+            ],
+        }
+
+    logger.info("app ready", extra={"version": "0.3.0"})
     return app
 
 
