@@ -140,3 +140,37 @@ async def normalize_names(
     prompt = NORMALIZE_PROMPT + f"\n\n本次输入：\n{user_block}"
 
     return await call_with_schema(prompt, NormalizationOutput)
+
+
+from app.services.ai.prompts import COMPLETE_PROMPT
+from app.schemas.llm_outputs import ItemCompletionOutput
+
+
+async def complete_item(name: str, city_id: int) -> ItemCompletionOutput:
+    """④ LLM 详情补全（设计文档 §6.2.④）。
+
+    输入：物品名 + 城市 ID（用于拉城市名注入 prompt）
+    输出：ItemCompletionOutput（含 category_code 强校验）
+
+    Raises:
+        ValueError: name 为空 / city_id 不存在
+        LLMValidationError: category_code 越界（致命，不重试）
+    """
+    if not name or not name.strip():
+        raise ValueError("name 不能为空")
+    if len(name) > 32:
+        raise ValueError("name 长度超过 32")
+
+    # 拉城市名注入 prompt（避免依赖 session 在 service 层到处传）
+    from app.repositories import city_repo
+    from app.db.session import get_session_factory
+
+    SessionLocal = get_session_factory()
+    with SessionLocal() as s:
+        city = city_repo.get_by_id(s, city_id)
+        if city is None:
+            raise ValueError(f"city_id={city_id} 不存在")
+        city_name = city.name
+
+    prompt = COMPLETE_PROMPT.format(name=name, city_name=city_name)
+    return await call_with_schema(prompt, ItemCompletionOutput)

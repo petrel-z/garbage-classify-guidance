@@ -153,3 +153,80 @@ def test_normalize_names_too_long_input_raises():
     """raw_names > 10 触发 ValueError（schema 上限）。"""
     with pytest.raises(ValueError):
         await_call_of(normalize_names, [f"x{i}" for i in range(11)], city_id=1)
+
+
+# ===== M4.4 complete_item =====
+
+from app.services.ai.qwen_llm import complete_item
+from app.repositories import city_repo
+
+
+@pytest.fixture
+def _patch_db_to_test_engine(db_session, monkeypatch):
+    """把 complete_item 内部的 get_session_factory() 指到测试 engine。"""
+    from app.db import session as db_sess
+
+    TestFactory = db_sess.sessionmaker(
+        bind=db_session.get_bind(), autoflush=False, expire_on_commit=False
+    )
+    monkeypatch.setattr(db_sess, "get_session_factory", lambda: TestFactory)
+
+
+@pytest.fixture
+def sh_city(db_session, _patch_db_to_test_engine):
+    return city_repo.create(db_session, name="上海", code="sh")
+
+
+def test_complete_item_uses_prompt_with_name_and_city(mock_qwen, db_session, sh_city):
+    """complete_item 必须把 name + city_name 注入 COMPLETE_PROMPT。"""
+    from app.services.ai.prompts import COMPLETE_PROMPT
+
+    mock_qwen.set_responses([httpx.Response(200, json={
+        "choices": [{"message": {
+            "content": json.dumps({
+                "category_code": "wet",
+                "definition": "水果食用后的果核残余",
+                "processing_method": "沥干水分后投入湿垃圾桶",
+                "disposal_notes": "请沥干后投放",
+            }, ensure_ascii=False)
+        }}]
+    })])
+
+    result = await_call_of(complete_item, "苹果核", city_id=sh_city.id)
+
+    assert result.category_code == "wet"
+    assert result.definition == "水果食用后的果核残余"
+    sent = json.loads(mock_qwen.calls[0].content)["messages"][0]["content"]
+    assert "苹果核" in sent
+    assert "上海" in sent
+
+
+def test_complete_item_illegal_category_is_fatal(mock_qwen, sh_city):
+    """category_code 不在 4 枚举内 → LLMValidationError（Pydantic 拒绝，重试耗尽抛错）。"""
+    from app.services.ai.qwen_llm import LLMValidationError
+
+    bad_payload = json.dumps({
+        "category_code": "biodegradable",  # 不合法
+        "definition": "x" * 10,
+        "processing_method": "x" * 10,
+    }, ensure_ascii=False)
+    mock_qwen.set_responses([
+        httpx.Response(200, json={"choices": [{"message": {"content": bad_payload}}]}),
+        httpx.Response(200, json={"choices": [{"message": {"content": bad_payload}}]}),
+        httpx.Response(200, json={"choices": [{"message": {"content": bad_payload}}]}),
+    ])
+
+    with pytest.raises(LLMValidationError):
+        await_call_of(complete_item, "x", city_id=sh_city.id)
+
+
+def test_complete_item_unknown_city_raises(_patch_db_to_test_engine):
+    """city_id 不存在 → ValueError（不调 LLM）。"""
+    with pytest.raises(ValueError):
+        await_call_of(complete_item, "x", city_id=999_999)
+
+
+def test_complete_item_empty_name_raises(_patch_db_to_test_engine):
+    """空 name → ValueError，city_id 任意均可（前置校验）。"""
+    with pytest.raises(ValueError):
+        await_call_of(complete_item, "", city_id=1)
