@@ -47,6 +47,7 @@ AI 6 步 Pipeline：OSS → VL 识别 → LLM 规范化 → DB 查（alias→ite
 - scope：推荐填 `m1`-`m9`（对应任务模块）或 `backend`/`frontend-user`/`frontend-admin`/`db`/`ai`/`deploy`/`docs`
 - subject ≤50 字，动词开头，不加句号
 - body 写**为什么**；footer 可加 `Refs: M5.7` / `Closes: #12`
+- 注意：提交前检验是否有敏感数据被提交
 
 **频率**：每叶子任务 1 提交，一提交只做一件事。PR 至少 1 人 review，squash merge。
 
