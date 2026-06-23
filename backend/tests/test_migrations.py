@@ -37,10 +37,12 @@ def test_upgrade_creates_all_9_tables(alembic_cfg):
 
 
 def test_downgrade_drops_all_app_tables(alembic_cfg):
+    # Alembic: "base" = 无迁移状态；用 "-1" 回滚一步到无迁移
+    # 用 "base" 是 no-op（alembic 视当前为 base 即跳过）
     command.upgrade(alembic_cfg, "head")
-    command.downgrade(alembic_cfg, "base")
+    command.downgrade(alembic_cfg, "-1")
     insp = inspect(alembic_cfg.attributes["engine"])
-    # alembic_version 表在 downgrade base 之后仍存在（系统表）
+    # alembic_version 表在 downgrade 后仍存在（系统表）
     app_tables = {t for t in insp.get_table_names() if t != "alembic_version"}
     assert app_tables == set(), f"残留应用表：{app_tables}"
 
