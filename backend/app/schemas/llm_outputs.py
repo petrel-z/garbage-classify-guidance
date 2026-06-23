@@ -16,8 +16,11 @@ class VLItem(BaseModel):
 
 
 class VLOutput(BaseModel):
-    """VL 识别输出：图里所有识别到的物体。"""
-    items: list[VLItem] = Field(..., min_length=1, max_length=10)
+    """VL 识别输出：图里所有识别到的物体。
+
+    items 允许为空（VL 客户端语义层会把空 list 转为 VLRecognitionError）。
+    """
+    items: list[VLItem] = Field(..., max_length=10)
 
 
 # ===== ② 名称规范化 =====
