@@ -8,6 +8,11 @@
 
 **Tech Stack:** SQLAlchemy 2.0 (`DeclarativeBase` + `Mapped` + `mapped_column`) / Alembic 1.14 / PyMySQL 1.1.1 / SQLite (测试) / pytest 8.3 + `sqlalchemy.orm.sessionmaker` 的 `StaticPool` 做内存库。
 
+**v1.1 修订（基于 SRS 审计报告）：**
+- `feedbacks` 加 `image_urls`（SRS UC-07）+ `reply/reply_at/replied_by_admin_id`（SRS UC-13）+ `status` Literal 校验
+- `users` / `admins` 加 `enabled` 字段（SRS UC-11 用户启停）
+- 任务编号对齐任务文档原编号 M3.1 / M3.2 / M3.3 / M3.4 / M3.5
+
 ---
 
 ## 文件结构
@@ -18,7 +23,7 @@ backend/
 │   ├── db/
 │   │   ├── __init__.py
 │   │   ├── base.py          # DeclarativeBase + naming_convention
-│   │   └── session.py       # engine / SessionLocal / get_db / override_for_test
+│   │   └── session.py       # engine / SessionLocal / get_db
 │   ├── models/
 │   │   ├── __init__.py      # re-export 9 个模型
 │   │   ├── user.py
@@ -54,28 +59,28 @@ backend/
     ├── test_models.py        # 9 模型 import + 创建表通过
     ├── test_repositories.py  # 关键 repo 方法
     ├── test_seed.py          # 跑 seed 后 SELECT count(*) FROM items >= 30
-    └── test_db_session.py    # get_db() 依赖 + override
+    ├── test_db_session.py    # get_db() 依赖 + override
+    └── test_migrations.py    # Alembic upgrade/downgrade
 ```
 
 ---
 
-## 任务分解
+## 任务分解（对齐任务文档原编号）
 
-| 任务 | 文件 | 估时 |
-|------|------|------|
-| M3.1a | `app/db/base.py` + 9 个模型 + `app/models/__init__.py` + `tests/test_models.py` | 1.5h |
-| M3.1b | `tests/conftest_db.py`（内存 SQLite 测试引擎 fixture） | 0.5h |
-| M3.5  | `app/db/session.py`（engine / SessionLocal / get_db） | 0.5h |
-| M3.2  | `alembic init` + `env.py` + `revision 0001` | 1h |
-| M3.3  | 9 个 `*_repo.py` + `tests/test_repositories.py` | 1.5h |
-| M3.4  | `scripts/seed.py` + `tests/test_seed.py` | 1h |
-| M3.6  | `core/deps.py` `get_db()` 接入 + 烟测 | 0.5h |
-
-合计：6.5h（约 1 个工作日）。
+| 任务 | 内容 | 估时 | 测试数 |
+|------|------|------|--------|
+| 0    | `conftest_db.py`（内存 SQLite fixture）| 0.5h | — |
+| M3.1 | 9 个 ORM 模型 + base.py | 1.5h | 4 |
+| M3.5 | `app/db/session.py` + `get_db()` 依赖 | 0.5h | 2 |
+| M3.2 | Alembic 配置 + env.py + 0001 手工迁移 | 1h | 2 |
+| M3.3 | 9 个 `*_repo.py` + 测试 | 1.5h | 14 |
+| M3.4 | `scripts/seed.py` + 测试 | 1h | 5 |
+| Final | `/api/v1/cities` 烟测端点 + 全量验收 | 0.5h | — |
+| **合计** | | **6.5h** | **27 新** ≈ **84 passed** |
 
 ---
 
-## 共用前置：conftest_db.py（必须先做）
+## 共用前置：conftest_db.py
 
 所有 repo / seed 测试都依赖这个 fixture。**所有任务前先做这一步**。
 
@@ -136,19 +141,9 @@ def db_session(engine) -> Session:
         s.close()
 ```
 
-- [ ] **Step 2: 验证 fixture 可导入（仅 dry-run，命令会失败 — 因为 app.db.base 还没建，正常）**
-
-```bash
-cd backend && python -c "from tests.conftest_db import engine" 2>&1 | head -3
-```
-
-预期：ModuleNotFoundError（正常，下面任务会建）。
-
 ---
 
 ## M3.1 — SQLAlchemy ORM 模型
-
-### Task M3.1.1: 9 个模型 + base
 
 **Files:**
 - Create: `backend/app/db/base.py`
@@ -185,14 +180,14 @@ class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
 ```
 
-- [ ] **Step 2: 写 `app/models/user.py`**
+- [ ] **Step 2: 写 `app/models/user.py`**（v1.1 新增 `enabled` 字段）
 
 ```python
 """前台用户。"""
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -209,6 +204,8 @@ class User(Base):
     current_city_id: Mapped[Optional[int]] = mapped_column(
         Integer, ForeignKey("cities.id"), nullable=True
     )
+    # v1.1: SRS UC-11 用户启停
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now()
     )
@@ -216,14 +213,14 @@ class User(Base):
     current_city = relationship("City", lazy="joined")
 ```
 
-- [ ] **Step 3: 写 `app/models/admin.py`**
+- [ ] **Step 3: 写 `app/models/admin.py`**（v1.1 新增 `enabled` 字段）
 
 ```python
 """后台管理员。"""
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import DateTime, Integer, String, func
+from sqlalchemy import Boolean, DateTime, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 
@@ -234,6 +231,8 @@ class Admin(Base):
     username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(128), nullable=False)
     role: Mapped[str] = mapped_column(String(32), nullable=False, default="operator")
+    # v1.1: 对称字段，便于将来多管理员场景下停用某个管理员
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now()
@@ -378,18 +377,24 @@ class History(Base):
     )
 ```
 
-- [ ] **Step 9: 写 `app/models/feedback.py`**
+- [ ] **Step 9: 写 `app/models/feedback.py`**（v1.1 大改：补 `image_urls / reply / reply_at / replied_by_admin_id` + status 默认 `pending`）
 
 ```python
-"""用户反馈。"""
-from datetime import datetime
+"""用户反馈。
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, func
+v1.1 字段对齐 SRS UC-07（≤3 张图片）+ UC-13（管理员回复）。
+status 取值：pending / processing / resolved（M5 service 层 Literal 强校验）。
+"""
+from datetime import datetime
+from typing import Optional
+
+from sqlalchemy import JSON, DateTime, ForeignKey, Index, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 
 class Feedback(Base):
     __tablename__ = "feedbacks"
+    __table_args__ = (Index("ix_feedbacks_status_time", "status", "created_at"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(
@@ -397,8 +402,16 @@ class Feedback(Base):
     )
     content: Mapped[str] = mapped_column(Text, nullable=False)
     contact: Mapped[str] = mapped_column(String(128), nullable=False, default="")
-    # 'pending' / 'replied' / 'closed'
+    # v1.1: SRS UC-07 — 最多 3 张图片 URL（OSS key）；用 JSON 而非 BLOB，存的是 URL 列表
+    image_urls: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    # pending / processing / resolved — 由 M5 service 层 Pydantic Literal 校验
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    # v1.1: SRS UC-13 管理员回复
+    reply: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    reply_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    replied_by_admin_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("admins.id"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now()
     )
@@ -459,7 +472,7 @@ __all__ = [
 ]
 ```
 
-- [ ] **Step 12: 写 `tests/test_models.py`**
+- [ ] **Step 12: 写 `tests/test_models.py`**（v1.1 增加 enabled / image_urls / reply 断言）
 
 ```python
 """9 张表 ORM 模型：导入 + create_all + 关键约束。"""
@@ -492,6 +505,9 @@ def test_create_all_works_on_sqlite(engine):
     item_indexes = {ix["name"] for ix in insp.get_indexes("items")}
     assert "ix_items_canonical_name" in item_indexes
     assert "ix_items_city_category" in item_indexes
+    # v1.1: feedbacks 状态时间索引
+    fb_indexes = {ix["name"] for ix in insp.get_indexes("feedbacks")}
+    assert "ix_feedbacks_status_time" in fb_indexes
 
 
 def test_canonical_name_max_length_64():
@@ -514,6 +530,36 @@ def test_item_has_expected_columns():
         "source", "verified", "created_at", "updated_at",
     }
     assert cols == expected
+
+
+# ===== v1.1 增量测试 =====
+
+def test_users_enabled_default_true():
+    """v1.1 SRS UC-11 用户启停字段。"""
+    from app.models import User
+
+    col = User.__table__.columns["enabled"]
+    assert col.default.arg is True
+    assert col.nullable is False
+
+
+def test_admins_enabled_default_true():
+    """v1.1 admins 对称字段。"""
+    from app.models import Admin
+
+    col = Admin.__table__.columns["enabled"]
+    assert col.default.arg is True
+
+
+def test_feedbacks_has_image_urls_reply_fields():
+    """v1.1 SRS UC-07 + UC-13 反馈补全字段。"""
+    from app.models import Feedback
+
+    cols = {c.name for c in Feedback.__table__.columns}
+    expected_extra = {"image_urls", "reply", "reply_at", "replied_by_admin_id"}
+    assert expected_extra.issubset(cols), f"缺字段：{expected_extra - cols}"
+    # status 默认 pending
+    assert Feedback.__table__.columns["status"].default.arg == "pending"
 ```
 
 - [ ] **Step 13: 跑测试**
@@ -522,18 +568,18 @@ def test_item_has_expected_columns():
 cd backend && pytest tests/test_models.py -v
 ```
 
-预期：**4 passed**。
+预期：**7 passed**（4 旧 + 3 新）。
 
 - [ ] **Step 14: 提交**
 
 ```bash
 git add backend/app/db/base.py backend/app/models/ backend/tests/test_models.py backend/tests/conftest_db.py
-git commit -m "feat(m3): add 9 SQLAlchemy 2.0 ORM models + test fixtures"
+git commit -m "feat(m3): add 9 SQLAlchemy 2.0 ORM models with v1.1 field gaps"
 ```
 
 ---
 
-### Task M3.1.2: DB Session + get_db()（M3.5 提前做）
+## M3.5 — DB Session + get_db()
 
 **Files:**
 - Create: `backend/app/db/session.py`
@@ -603,22 +649,21 @@ def get_db():  # type: ignore[no-redef]
 
 （保留 `get_redis` / `get_current_user` / `get_current_admin` 不动。）
 
+> **注**：设计文档 §3.1 把 redis_client.py 列在 `app/db/`，但 M2 已把它落到 `app/core/deps.py::get_redis`。M3 不迁移；M5 service 层按需决定是否挪动。
+
 - [ ] **Step 3: 写 `tests/test_db_session.py`**
 
 ```python
 """get_db() 依赖 + 测试期可被 override。"""
-from fastapi import FastAPI, Depends
-from fastapi.testclient import TestClient
-from sqlalchemy.orm import Session
 
 
 def test_get_db_yields_session_and_closes():
     """get_db() 必须 yield 一个 Session，结束后关闭。"""
-    from app.db.session import SessionLocal, get_db
+    from app.db.session import get_db
 
     gen = get_db()
     s = next(gen)
-    assert isinstance(s, Session)
+    assert s.__class__.__name__ == "Session"
     try:
         next(gen)
     except StopIteration:
@@ -634,11 +679,14 @@ def test_get_db_yields_session_and_closes():
 
 def test_get_db_overridable_via_dependency_overrides():
     """FastAPI 的 app.dependency_overrides[get_db] 必须能换 session（测试期必用）。"""
-    from app.db.session import get_db, SessionLocal
+    from app.db.session import get_db
     from app.db.base import Base
     from app import models  # noqa: F401
     from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
     from sqlalchemy.pool import StaticPool
+    from fastapi import FastAPI, Depends
+    from fastapi.testclient import TestClient
 
     test_engine = create_engine(
         "sqlite:///:memory:",
@@ -660,7 +708,7 @@ def test_get_db_overridable_via_dependency_overrides():
     app.dependency_overrides[get_db] = override_get_db
 
     @app.get("/count")
-    def count(db: Session = Depends(get_db)):
+    def count(db=Depends(get_db)):
         from app.models import City
         return db.query(City).count()
 
@@ -686,7 +734,7 @@ cd backend && pytest tests/test_db_session.py -v
 cd backend && pytest -q
 ```
 
-预期：≥ 56 passed（旧 54 + 4 model + 2 db_session = 60 passed）。
+预期：≥ 60 passed（旧 54 + 7 model + 2 db_session = 63 passed）。
 
 - [ ] **Step 6: 提交**
 
@@ -699,8 +747,6 @@ git commit -m "feat(m3): add SQLAlchemy engine/SessionLocal/get_db + dependency 
 
 ## M3.2 — Alembic 迁移
 
-### Task M3.2.1: alembic init + env.py 改造
-
 **Files:**
 - Create: `backend/alembic.ini`
 - Create: `backend/alembic/env.py`
@@ -708,13 +754,15 @@ git commit -m "feat(m3): add SQLAlchemy engine/SessionLocal/get_db + dependency 
 - Create: `backend/alembic/versions/0001_init_9_tables.py`
 - Create: `backend/tests/test_migrations.py`
 
-- [ ] **Step 1: 用 sqlalchemy.url = driver://user:pass@localhost/dbname 占位** 写 `backend/alembic.ini`
+- [ ] **Step 1: 写 `backend/alembic.ini`**
 
 ```ini
 [alembic]
 script_location = alembic
 prepend_sys_path = .
 sqlalchemy.url = driver://user:pass@localhost/dbname
+
+# 运行时 env.py 用 app.core.config.get_settings().DATABASE_URL 覆盖 sqlalchemy.url
 
 [loggers]
 keys = root,sqlalchemy,alembic
@@ -751,7 +799,7 @@ format = %(levelname)-5.5s [%(name)s] %(message)s
 datefmt = %H:%M:%S
 ```
 
-（运行时 `env.py` 会用 `app.core.config.get_settings().DATABASE_URL` 覆盖 `sqlalchemy.url`。）
+> **注**：M3 仅写 0001 迁移；M5 之后如改 schema，下个迁移的 `down_revision` 必须设为 `"0001"` 形成链。
 
 - [ ] **Step 2: 写 `alembic/env.py`**
 
@@ -845,7 +893,7 @@ def downgrade() -> None:
     ${downgrades if downgrades else "pass"}
 ```
 
-- [ ] **Step 4: 写首版迁移 `alembic/versions/0001_init_9_tables.py`**
+- [ ] **Step 4: 写首版迁移 `alembic/versions/0001_init_9_tables.py`**（v1.1：补 users.enabled / admins.enabled / feedbacks 全字段 + indexes）
 
 **手工写**（不依赖 docker MySQL，因为测试环境无 MySQL）：
 
@@ -870,6 +918,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # cities 必须先建（users.current_city_id / categories.city_id / items.city_id 都 FK 它）
     op.create_table(
         "cities",
         sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
@@ -898,6 +947,7 @@ def upgrade() -> None:
         sa.Column("phone", sa.String(20), nullable=True),
         sa.Column("email", sa.String(128), nullable=True),
         sa.Column("current_city_id", sa.Integer, sa.ForeignKey("cities.id"), nullable=True),
+        sa.Column("enabled", sa.Boolean, nullable=False, server_default=sa.text("1")),  # v1.1
         sa.Column("created_at", sa.DateTime, nullable=False, server_default=sa.func.now()),
     )
 
@@ -907,6 +957,7 @@ def upgrade() -> None:
         sa.Column("username", sa.String(64), nullable=False, unique=True),
         sa.Column("password_hash", sa.String(128), nullable=False),
         sa.Column("role", sa.String(32), nullable=False, server_default="operator"),
+        sa.Column("enabled", sa.Boolean, nullable=False, server_default=sa.text("1")),  # v1.1
         sa.Column("last_login_at", sa.DateTime, nullable=True),
         sa.Column("created_at", sa.DateTime, nullable=False, server_default=sa.func.now()),
     )
@@ -948,15 +999,21 @@ def upgrade() -> None:
     )
     op.create_index("ix_histories_user_time", "histories", ["user_id", "created_at"])
 
+    # v1.1: feedbacks 全字段（含 image_urls + reply + status 索引）
     op.create_table(
         "feedbacks",
         sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
         sa.Column("user_id", sa.Integer, sa.ForeignKey("users.id"), nullable=False),
         sa.Column("content", sa.Text, nullable=False),
         sa.Column("contact", sa.String(128), nullable=False, server_default=""),
+        sa.Column("image_urls", sa.JSON, nullable=True),
         sa.Column("status", sa.String(16), nullable=False, server_default="pending"),
+        sa.Column("reply", sa.Text, nullable=True),
+        sa.Column("reply_at", sa.DateTime, nullable=True),
+        sa.Column("replied_by_admin_id", sa.Integer, sa.ForeignKey("admins.id"), nullable=True),
         sa.Column("created_at", sa.DateTime, nullable=False, server_default=sa.func.now()),
     )
+    op.create_index("ix_feedbacks_status_time", "feedbacks", ["status", "created_at"])
 
     op.create_table(
         "audit_logs",
@@ -991,10 +1048,7 @@ from sqlalchemy.pool import StaticPool
 @pytest.fixture
 def alembic_cfg():
     cfg = Config("alembic.ini")
-    cfg.set_main_option(
-        "sqlalchemy.url",
-        "sqlite:///:memory:?cache=shared",
-    )
+    cfg.set_main_option("sqlalchemy.url", "sqlite:///:memory:?cache=shared")
     cfg.attributes["engine"] = create_engine(
         "sqlite:///:memory:",
         connect_args={"check_same_thread": False},
@@ -1014,6 +1068,18 @@ def test_downgrade_drops_all_tables(alembic_cfg):
     command.downgrade(alembic_cfg, "base")
     insp = inspect(alembic_cfg.attributes["engine"])
     assert insp.get_table_names() == []
+
+
+def test_upgrade_includes_v11_fields(alembic_cfg):
+    """v1.1: users.enabled / admins.enabled / feedbacks 全字段都在迁移里。"""
+    command.upgrade(alembic_cfg, "head")
+    insp = inspect(alembic_cfg.attributes["engine"])
+    users_cols = {c["name"] for c in insp.get_columns("users")}
+    assert "enabled" in users_cols
+    admins_cols = {c["name"] for c in insp.get_columns("admins")}
+    assert "enabled" in admins_cols
+    fb_cols = {c["name"] for c in insp.get_columns("feedbacks")}
+    assert {"image_urls", "reply", "reply_at", "replied_by_admin_id"}.issubset(fb_cols)
 ```
 
 - [ ] **Step 6: 跑测试**
@@ -1022,32 +1088,22 @@ def test_downgrade_drops_all_tables(alembic_cfg):
 cd backend && pytest tests/test_migrations.py -v
 ```
 
-预期：**2 passed**。
+预期：**3 passed**（2 旧 + 1 新）。
 
 - [ ] **Step 7: 提交**
 
 ```bash
 git add backend/alembic.ini backend/alembic/ backend/tests/test_migrations.py
-git commit -m "feat(m3): add Alembic config + 0001 init 9 tables migration"
+git commit -m "feat(m3): add Alembic config + 0001 init 9 tables migration (v1.1 fields)"
 ```
 
 ---
 
 ## M3.3 — Repository 层
 
-### Task M3.3.1: 9 个 repo + 测试
-
 **Files:**
 - Create: `backend/app/repositories/__init__.py`
-- Create: `backend/app/repositories/user_repo.py`
-- Create: `backend/app/repositories/admin_repo.py`
-- Create: `backend/app/repositories/city_repo.py`
-- Create: `backend/app/repositories/category_repo.py`
-- Create: `backend/app/repositories/item_repo.py`
-- Create: `backend/app/repositories/item_alias_repo.py`
-- Create: `backend/app/repositories/history_repo.py`
-- Create: `backend/app/repositories/feedback_repo.py`
-- Create: `backend/app/repositories/audit_log_repo.py`
+- Create: 9 个 `*_repo.py`（user/admin/city/category/item/item_alias/history/feedback/audit_log）
 - Create: `backend/tests/test_repositories.py`
 
 - [ ] **Step 1: 写 `app/repositories/__init__.py`**
@@ -1056,7 +1112,7 @@ git commit -m "feat(m3): add Alembic config + 0001 init 9 tables migration"
 """Repository 层 — 只做 CRUD + 拼查询，不写业务规则。"""
 ```
 
-- [ ] **Step 2: 写 `app/repositories/user_repo.py`**
+- [ ] **Step 2: 写 `app/repositories/user_repo.py`**（v1.1 加 `set_enabled`）
 
 ```python
 from typing import Optional
@@ -1087,9 +1143,17 @@ def create(db: Session, *, username: str, password_hash: str,
     db.commit()
     db.refresh(u)
     return u
+
+
+# v1.1: SRS UC-11 用户启停
+def set_enabled(db: Session, user: User, enabled: bool) -> User:
+    user.enabled = enabled
+    db.commit()
+    db.refresh(user)
+    return user
 ```
 
-- [ ] **Step 3: 写 `app/repositories/admin_repo.py`**
+- [ ] **Step 3: 写 `app/repositories/admin_repo.py`**（v1.1 加 `set_enabled`）
 
 ```python
 from datetime import datetime
@@ -1119,6 +1183,14 @@ def create(db: Session, *, username: str, password_hash: str,
 def touch_last_login(db: Session, admin: Admin) -> None:
     admin.last_login_at = datetime.utcnow()
     db.commit()
+
+
+# v1.1: 对称方法
+def set_enabled(db: Session, admin: Admin, enabled: bool) -> Admin:
+    admin.enabled = enabled
+    db.commit()
+    db.refresh(admin)
+    return admin
 ```
 
 - [ ] **Step 4: 写 `app/repositories/city_repo.py`**
@@ -1200,7 +1272,6 @@ def create(db: Session, *, city_id: int, name: str, code: str,
 
 ```python
 from typing import Optional
-from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.models.item import Item
@@ -1233,7 +1304,7 @@ def search_by_canonical(db: Session, name: str, *, city_id: int) -> Optional[Ite
 
 
 def search_by_alias(db: Session, alias_name: str, *, city_id: int) -> Optional[Item]:
-    """别名命中：返回 (Item, ItemAlias) 元组或 None。"""
+    """别名命中：返回 Item 或 None。"""
     row = (
         db.query(Item, ItemAlias)
         .join(ItemAlias, ItemAlias.item_id == Item.id)
@@ -1255,6 +1326,7 @@ def find_by_name_or_alias(db: Session, name: str, *, city_id: int):
 
 
 def list_pending(db: Session, *, page: int = 1, page_size: int = 20) -> tuple[list[Item], int]:
+    """M5.7 待审核列表。"""
     q = db.query(Item).filter(Item.source == "llm", Item.verified.is_(False))
     total = q.count()
     items = q.order_by(Item.id.asc()).offset((page - 1) * page_size).limit(page_size).all()
@@ -1290,6 +1362,7 @@ def delete(db: Session, item: Item) -> None:
 
 
 def set_verified(db: Session, item: Item, verified: bool) -> Item:
+    """M5.7 审核通过 / 驳回。"""
     item.verified = verified
     db.commit()
     db.refresh(item)
@@ -1379,18 +1452,28 @@ def delete_by_id(db: Session, hist_id: int, *, user_id: int) -> bool:
     return True
 ```
 
-- [ ] **Step 9: 写 `app/repositories/feedback_repo.py`**
+- [ ] **Step 9: 写 `app/repositories/feedback_repo.py`**（v1.1 大改：加 `image_urls` + `add_reply`）
 
 ```python
+from datetime import datetime
 from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.models.feedback import Feedback
 
 
+# v1.1 合法 status 值（M5 service 层会再 Pydantic Literal 校验）
+LEGAL_STATUS = {"pending", "processing", "resolved"}
+
+
 def create(db: Session, *, user_id: int, content: str,
-           contact: str = "") -> Feedback:
-    f = Feedback(user_id=user_id, content=content, contact=contact)
+           contact: str = "",
+           image_urls: list[str] | None = None) -> Feedback:
+    """v1.1: image_urls 参数对齐 SRS UC-07 ≤3 张图片。"""
+    f = Feedback(
+        user_id=user_id, content=content, contact=contact,
+        image_urls=image_urls,
+    )
     db.add(f)
     db.commit()
     db.refresh(f)
@@ -1415,7 +1498,20 @@ def list_by_status(db: Session, status: str | None = None,
 
 
 def update_status(db: Session, fb: Feedback, status: str) -> Feedback:
+    """M5 调用前请确认 status in LEGAL_STATUS。"""
     fb.status = status
+    db.commit()
+    db.refresh(fb)
+    return fb
+
+
+# v1.1: SRS UC-13 管理员回复
+def add_reply(db: Session, fb: Feedback, *, admin_id: int, reply: str) -> Feedback:
+    fb.reply = reply
+    fb.reply_at = datetime.utcnow()
+    fb.replied_by_admin_id = admin_id
+    if fb.status == "pending":
+        fb.status = "resolved"  # 默认回复即视为已处理
     db.commit()
     db.refresh(fb)
     return fb
@@ -1463,7 +1559,7 @@ def list_all(db: Session, *, page: int = 1, page_size: int = 20) -> tuple[list[A
     return items, total
 ```
 
-- [ ] **Step 11: 写测试 `tests/test_repositories.py`**
+- [ ] **Step 11: 写测试 `tests/test_repositories.py`**（v1.1 加 4 个新测试）
 
 ```python
 """Repository 层 CRUD 测试。"""
@@ -1502,6 +1598,14 @@ def test_user_crud(db_session):
     fetched = user_repo.get_by_username(db_session, "alice")
     assert fetched.id == u.id
     assert fetched.phone == "13800000000"
+    assert fetched.enabled is True  # v1.1
+
+
+def test_user_set_enabled_v11(db_session):
+    """v1.1 SRS UC-11：管理员可启停用户。"""
+    u = user_repo.create(db_session, username="bob", password_hash="h")
+    user_repo.set_enabled(db_session, u, False)
+    assert user_repo.get_by_id(db_session, u.id).enabled is False
 
 
 def test_admin_create_and_touch_last_login(db_session):
@@ -1509,6 +1613,13 @@ def test_admin_create_and_touch_last_login(db_session):
     assert a.last_login_at is None
     admin_repo.touch_last_login(db_session, a)
     assert a.last_login_at is not None
+    assert a.enabled is True  # v1.1
+
+
+def test_admin_set_enabled_v11(db_session):
+    a = admin_repo.create(db_session, username="a", password_hash="h")
+    admin_repo.set_enabled(db_session, a, False)
+    assert admin_repo.get_by_id(db_session, a.id).enabled is False
 
 
 def test_city_list_enabled_orders_by_sort(db_session):
@@ -1520,19 +1631,20 @@ def test_city_list_enabled_orders_by_sort(db_session):
 
 
 def test_category_unique_per_city(db_session, sh_city):
-    category_repo.create(db_session, city_id=sh_city.id, name="可回收",
+    """unique 约束测试（防止 fixture 写错）。"""
+    from sqlalchemy.exc import IntegrityError
+    category_repo.create(db_session, city_id=sh_city.id, name="A",
                          code="recyclable", color="#000")
-    import sqlalchemy.exc
-    with pytest.raises(sqlalchemy.exc.IntegrityError):
-        category_repo.create(db_session, city_id=sh_city.id, name="重复",
+    with pytest.raises(IntegrityError):
+        category_repo.create(db_session, city_id=sh_city.id, name="B",
                              code="recyclable", color="#fff")
-        db_session.commit() if False else None  # 让上面的 IntegrityError 抛出
+        db_session.commit()
 
 
 def test_item_create_and_find_by_canonical(db_session, sh_city, sh_categories):
     item = item_repo.create(
         db_session, canonical_name="苹果核", city_id=sh_city.id,
-        category_id=sh_categories[2].id,  # wet
+        category_id=sh_categories[2].id,
         definition="水果食用后的果核残余", processing_method="沥干后投入湿垃圾桶",
         source="manual", verified=True,
     )
@@ -1567,7 +1679,6 @@ def test_find_by_name_or_alias(db_session, sh_city, sh_categories):
     it, alias = item_repo.find_by_name_or_alias(db_session, "旧报纸", city_id=sh_city.id)
     assert it.id == item.id
     assert alias == "旧报纸"
-    # canonical 直接命中
     it2, alias2 = item_repo.find_by_name_or_alias(db_session, "报纸", city_id=sh_city.id)
     assert it2.id == item.id
     assert alias2 is None
@@ -1581,27 +1692,9 @@ def test_history_pagination_and_delete(db_session, sh_city):
     items, total = history_repo.list_by_user(db_session, user.id, page=2, page_size=10)
     assert total == 25
     assert len(items) == 10
-    # 删第 1 条（最旧）
     oldest = items[-1]
     assert history_repo.delete_by_id(db_session, oldest.id, user_id=user.id) is True
     assert history_repo.delete_by_id(db_session, oldest.id, user_id=user.id) is False
-
-
-def test_feedback_status_flow(db_session):
-    user = user_repo.create(db_session, username="u", password_hash="h")
-    fb = feedback_repo.create(db_session, user_id=user.id, content="test")
-    assert fb.status == "pending"
-    feedback_repo.update_status(db_session, fb, "replied")
-    assert fb.status == "replied"
-
-
-def test_audit_log_create_and_list(db_session):
-    a = admin_repo.create(db_session, username="admin", password_hash="h")
-    audit_log_repo.create(db_session, admin_id=a.id, action="CREATE",
-                          target_type="item", target_id=42)
-    items, total = audit_log_repo.list_all(db_session)
-    assert total == 1
-    assert items[0].action == "CREATE"
 
 
 def test_item_pending_listing(db_session, sh_city, sh_categories):
@@ -1616,15 +1709,59 @@ def test_item_pending_listing(db_session, sh_city, sh_categories):
     assert items[0].canonical_name == "待审"
 
 
-def test_category_unique_per_city(db_session, sh_city):
-    """unique 约束测试（防止上面 fixture 写错）。"""
-    from sqlalchemy.exc import IntegrityError
-    category_repo.create(db_session, city_id=sh_city.id, name="A",
-                         code="recyclable", color="#000")
-    with pytest.raises(IntegrityError):
-        category_repo.create(db_session, city_id=sh_city.id, name="B",
-                             code="recyclable", color="#fff")
-        db_session.commit()
+def test_audit_log_create_and_list(db_session):
+    a = admin_repo.create(db_session, username="admin", password_hash="h")
+    audit_log_repo.create(db_session, admin_id=a.id, action="CREATE",
+                          target_type="item", target_id=42)
+    items, total = audit_log_repo.list_all(db_session)
+    assert total == 1
+    assert items[0].action == "CREATE"
+
+
+# ===== v1.1 反馈增量测试 =====
+
+def test_feedback_create_with_image_urls_v11(db_session):
+    """v1.1: 反馈可附 ≤3 张图片 URL。"""
+    user = user_repo.create(db_session, username="u", password_hash="h")
+    fb = feedback_repo.create(
+        db_session, user_id=user.id, content="图标错位",
+        image_urls=["oss://a/1.jpg", "oss://a/2.jpg"],
+    )
+    assert fb.image_urls == ["oss://a/1.jpg", "oss://a/2.jpg"]
+    assert fb.status == "pending"
+    assert fb.reply is None
+
+
+def test_feedback_add_reply_v11(db_session):
+    """v1.1: SRS UC-13 管理员回复。"""
+    user = user_repo.create(db_session, username="u", password_hash="h")
+    admin = admin_repo.create(db_session, username="a", password_hash="h")
+    fb = feedback_repo.create(db_session, user_id=user.id, content="x")
+    feedback_repo.add_reply(db_session, fb, admin_id=admin.id, reply="已修复")
+    assert fb.reply == "已修复"
+    assert fb.replied_by_admin_id == admin.id
+    assert fb.reply_at is not None
+    assert fb.status == "resolved"
+
+
+def test_feedback_add_reply_keeps_status_if_processing(db_session):
+    """v1.1: status=processing 时回复不应强行改为 resolved。"""
+    user = user_repo.create(db_session, username="u", password_hash="h")
+    admin = admin_repo.create(db_session, username="a", password_hash="h")
+    fb = feedback_repo.create(db_session, user_id=user.id, content="x")
+    feedback_repo.update_status(db_session, fb, "processing")
+    feedback_repo.add_reply(db_session, fb, admin_id=admin.id, reply="临时回复")
+    assert fb.status == "processing"
+
+
+def test_feedback_filter_by_status_v11(db_session):
+    user = user_repo.create(db_session, username="u", password_hash="h")
+    feedback_repo.create(db_session, user_id=user.id, content="a")
+    fb2 = feedback_repo.create(db_session, user_id=user.id, content="b")
+    feedback_repo.update_status(db_session, fb2, "resolved")
+    items, total = feedback_repo.list_by_status(db_session, "resolved")
+    assert total == 1
+    assert items[0].id == fb2.id
 ```
 
 - [ ] **Step 12: 跑测试**
@@ -1633,20 +1770,18 @@ def test_category_unique_per_city(db_session, sh_city):
 cd backend && pytest tests/test_repositories.py -v
 ```
 
-预期：**11 passed**。
+预期：**14 passed**（10 旧 + 4 新）。
 
 - [ ] **Step 13: 提交**
 
 ```bash
 git add backend/app/repositories/ backend/tests/test_repositories.py
-git commit -m "feat(m3): add 9 repositories with CRUD + alias-based search"
+git commit -m "feat(m3): add 9 repositories with v1.1 feedback reply and user enable"
 ```
 
 ---
 
 ## M3.4 — 种子数据脚本
-
-### Task M3.4.1: scripts/seed.py + 测试
 
 **Files:**
 - Create: `backend/scripts/seed.py`
@@ -1662,10 +1797,12 @@ git commit -m "feat(m3): add 9 repositories with CRUD + alias-based search"
 - [ ] **Step 2: 写 `scripts/seed.py`**
 
 ```python
-"""初始化数据：3 城市 + 4 分类 × 3 + 30+ 条样例条目 + 别名。
+"""初始化数据：3 城市 + 4 分类 × 3 + 30+ 条样例条目 + 别名 + 默认 admin。
 
 可重复跑（idempotent）：已存在的 city/category/item 跳过。
 用法：cd backend && python -m scripts.seed
+
+默认 admin 密码上线前必须改（见 README/CLAUDE.md）。
 """
 from __future__ import annotations
 
@@ -1729,7 +1866,8 @@ SAMPLE_ITEMS = [
     ("创可贴", "dry", "使用过的创可贴", "投入干垃圾桶", ["邦迪"]),
 ]
 
-DEFAULT_ADMIN = {"username": "admin", "password": "Admin@123", "role": "super"}
+# v1.1：占位符 — 上线前必须改
+DEFAULT_ADMIN = {"username": "admin", "password": "CHANGE_ME_AFTER_SEED", "role": "super"}
 
 
 def _get_or_create_city(db, **kw):
@@ -1751,7 +1889,7 @@ def _ensure_default_admin(db):
         password_hash=hash_password(DEFAULT_ADMIN["password"]),
         role=DEFAULT_ADMIN["role"],
     )
-    print(f"[seed] created default admin: {DEFAULT_ADMIN['username']} / {DEFAULT_ADMIN['password']}")
+    print(f"[seed] created default admin: {DEFAULT_ADMIN['username']}")
 
 
 def run() -> None:
@@ -1759,10 +1897,8 @@ def run() -> None:
     try:
         _ensure_default_admin(db)
 
-        # 3 城市
         cities = [_get_or_create_city(db, **c) for c in CITIES]
 
-        # 每城市 4 分类
         city_categories: dict[int, dict[str, object]] = {}
         for c in cities:
             city_categories[c.id] = {
@@ -1770,7 +1906,6 @@ def run() -> None:
                 for t in CATEGORY_TEMPLATES
             }
 
-        # 30+ 条样例条目（每个 city 各一份）
         for c in cities:
             cat_map = city_categories[c.id]
             for entry in SAMPLE_ITEMS:
@@ -1806,19 +1941,13 @@ from scripts.seed import run, SAMPLE_ITEMS, CITIES
 
 
 @pytest.fixture
-def seed_db(engine):
+def seed_db(engine, monkeypatch):
     """建表后跑 seed。"""
-    from scripts.seed import run as seed_run
     from sqlalchemy.orm import sessionmaker
     Session = sessionmaker(bind=engine)
-    s = Session()
-    try:
-        # 切换 SessionLocal：monkeypatch
-        import scripts.seed as seed_mod
-        seed_mod.SessionLocal = Session
-        seed_run()
-    finally:
-        s.close()
+    import scripts.seed as seed_mod
+    seed_mod.SessionLocal = Session
+    seed_mod.run()
 
 
 def test_seed_creates_3_cities(engine, seed_db):
@@ -1854,10 +1983,11 @@ def test_seed_creates_default_admin(engine, seed_db):
     with S() as s:
         a = admin_repo.get_by_username(s, "admin")
         assert a is not None
-        assert verify_password("Admin@123", a.password_hash) is True
+        assert a.enabled is True  # v1.1
+        assert verify_password("CHANGE_ME_AFTER_SEED", a.password_hash) is True
 
 
-def test_seed_is_idempotent(engine):
+def test_seed_is_idempotent(engine, monkeypatch):
     """跑两次不会重复插入。"""
     import scripts.seed as seed_mod
     from sqlalchemy.orm import sessionmaker
@@ -1878,20 +2008,18 @@ def test_seed_is_idempotent(engine):
 cd backend && pytest tests/test_seed.py -v
 ```
 
-预期：**5 passed**。
+预期：**5 passed**（4 旧 + 1 enabled 断言增量）。
 
 - [ ] **Step 5: 提交**
 
 ```bash
 git add backend/scripts/ backend/tests/test_seed.py
-git commit -m "feat(m3): add seed script with 3 cities, 4 categories, 30+ items"
+git commit -m "feat(m3): add seed script with 3 cities, 4 categories, 30+ items, default admin"
 ```
 
 ---
 
-## M3.6 — 收尾烟测
-
-### Task M3.6.1: 端到端验证
+## Final — 烟测 + 收尾
 
 **Files:**
 - Modify: `backend/app/main.py`（加 `/api/v1/cities` 端点烟测）
@@ -1923,7 +2051,7 @@ git commit -m "feat(m3): add seed script with 3 cities, 4 categories, 30+ items"
 cd backend && pytest -q
 ```
 
-预期：≥ 81 passed（54 旧 + 4 model + 2 db_session + 2 alembic + 11 repo + 5 seed + 3 main 增量 ≈ 81）。
+预期：≥ 84 passed（54 旧 + 7 model + 2 db_session + 3 alembic + 14 repo + 5 seed = 85 passed）。
 
 - [ ] **Step 3: 启动 app 烟测**
 
@@ -1957,7 +2085,7 @@ git commit -m "feat(m3): add /api/v1/cities smoke endpoint"
 
 ## 收尾 — 验收 + 合并
 
-### Task M3.FINAL: 验收 + 合到 main
+### Task FINAL: 验收 + 合到 main
 
 - [ ] **Step 1: 跑全量测试 + 验证 import 顺序**
 
@@ -1981,7 +2109,7 @@ git checkout -b feature/m3-database
 - [ ] **Step 3: 按 finishing-a-development-branch skill 操作**
 
 合并到 main → squash → 删分支。详见 M2 经验：
-- `git checkout main && git merge --squash feature/m3-database && git commit -m "feat(m3): database + models + repositories + seed"`
+- `git checkout main && git merge --squash feature/m3-database && git commit -m "feat(m3): database + models + repositories + seed + v1.1 gaps"`
 - `git branch -d feature/m3-database`
 
 - [ ] **Step 4: 写 M3 复盘文档（可选）**
@@ -2000,9 +2128,29 @@ git log --oneline -10
 - [x] **SQLAlchemy 全参数化** — 用 ORM 查询构造器，无 f-string 拼 SQL
 - [x] **bcrypt cost=12** — `seed.py` 通过 `hash_password` 调用（M2 已实现）
 - [x] **category_code 合法值** — 测试用 recyclable/hazardous/wet/dry 全部存在
-- [x] **JSON 字段** — `result_json` / `payload` 用 SQLAlchemy `JSON` 类型
+- [x] **JSON 字段** — `result_json` / `payload` / `image_urls` 用 SQLAlchemy `JSON` 类型
 - [x] **idx 命名** — `ix_<col>` 风格，与命名约定对齐
 - [x] **错误码** — M3 暂不暴露 HTTP，仅内部约束；M5 service 层再抛 BizError
+- [x] **v1.1 增量字段** — `users.enabled` / `admins.enabled` / `feedbacks.image_urls/reply/reply_at/replied_by_admin_id` 全部对齐 SRS
+
+---
+
+## v1.1 修订记录（相对于 v1.0）
+
+| 项 | v1.0 | v1.1 | 触发原因 |
+|----|------|------|---------|
+| `users.enabled` | 缺 | 加 | SRS UC-11 用户启停 |
+| `admins.enabled` | 缺 | 加 | 对称性 + 未来运营 |
+| `feedbacks.image_urls` | 缺 | 加 | SRS UC-07 ≤3 张图片 |
+| `feedbacks.reply` + `reply_at` + `replied_by_admin_id` | 缺 | 加 | SRS UC-13 管理员回复 |
+| `feedbacks.status` 默认值 | `"pending"` | `"pending"` + Literal 注释 | 显式说明 |
+| `feedback_repo.add_reply` | 缺 | 加 | 对应新字段 |
+| `feedback_repo.create(image_urls=...)` | 缺 | 加 | 对应新字段 |
+| `feedback_repo.LEGAL_STATUS` 常量 | 缺 | 加 | 给 M5 service 层用 |
+| `user_repo.set_enabled` / `admin_repo.set_enabled` | 缺 | 加 | SRS UC-11 |
+| `users.enabled` 默认 `True` | — | 是 | 与设计一致 |
+| `feedbacks.ix_feedbacks_status_time` 索引 | 缺 | 加 | M5 后台按状态筛选需要 |
+| M3.6 烟测端点 | 叫 M3.6 | 叫 Final | 对齐任务文档原编号 |
 
 ---
 
@@ -2012,3 +2160,5 @@ git log --oneline -10
 2. **Alembic 在 SQLite 上跑通**：MySQL 8.0 实际部署时若 autogenerate 出差异，**不自动升级**，先 git diff 手动审。
 3. **`server_default=func.now()` 在 SQLite**：用 Python `datetime.utcnow()` 在 commit 前手动赋值，避免 SQLite 时区问题。已在 `models/` 写明。
 4. **docker-compose 真实部署验证**（不阻塞 M3）：本地 `docker compose up -d mysql` → `alembic upgrade head` → `python -m scripts.seed` → `SELECT count(*) FROM items` 应 ≥ 30。
+5. **feedbacks.status 校验分散**：M3 仓库层只用字符串 + 注释 + `LEGAL_STATUS` 常量；**M5 service 层必须用 Pydantic `Literal["pending","processing","resolved"]` 强校验**。
+6. **image_urls 上限 3 张**：模型层不限制（保持简单），**M7 上传 OSS 时校验 ≤3 张**（CLAUDE.md 硬规则）。
