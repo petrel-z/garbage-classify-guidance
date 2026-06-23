@@ -65,6 +65,6 @@ def test_settings_missing_required_field(monkeypatch):
     from pydantic import ValidationError
     from app.core.config import Settings
 
-    # 重新构造 Settings（避开 lru_cache）；ValidationError 必须穿透到 pytest.raises
+    # 重新构造 Settings；用 _env_file=None 禁用 .env 加载（避免 backend/.env 偷偷补齐字段）
     with pytest.raises(ValidationError):
-        Settings()  # type: ignore[call-arg]  # noqa: B017
+        Settings(_env_file=None)  # type: ignore[call-arg]  # noqa: B017
