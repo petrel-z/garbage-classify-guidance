@@ -315,19 +315,50 @@ frontend-admin/                      # 后台 SPA（结构同前台，仅 views 
 
 | # | 表名 | 用途 | 关键字段 |
 |---|------|------|----------|
-| 1 | `users` | 前台用户 | id, username, password_hash, phone, email, current_city_id, created_at |
-| 2 | `admins` | 后台管理员（预开通） | id, username, password_hash, role, last_login_at, created_at |
+| 1 | `users` | 前台用户 | id, username, password_hash, phone, email, current_city_id, enabled, created_at |
+| 2 | `admins` | 后台管理员（预开通） | id, username, password_hash, role, enabled, last_login_at, created_at |
 | 3 | `cities` | 城市 | id, name, code, enabled, sort_order |
 | 4 | `categories` | 分类标准 | id, city_id, name, code, color, sort_order |
 | 5 | `items` | 垃圾条目（核心） | id, canonical_name, city_id, category_id, definition, processing_method, disposal_notes, source, verified, created_at, updated_at |
 | 6 | `item_aliases` | 垃圾别名 | id, item_id, alias_name |
 | 7 | `histories` | 用户历史 | id, user_id, query_type, query_text, image_url, result_json, created_at |
-| 8 | `feedbacks` | 用户反馈 | id, user_id, content, contact, status, created_at |
+| 8 | `feedbacks` | 用户反馈 | id, user_id, content, contact, image_urls, status, reply, reply_at, replied_by_admin_id, created_at |
 | 9 | `audit_logs` | 后台操作日志 | id, admin_id, action, target_type, target_id, payload, created_at |
+
+> **字段补注（v1.1 补全，对齐 SRS §UC-07 / §UC-11 / §UC-13）：**
+> - `users.enabled`：管理员可在后台启停用户（SRS UC-11）
+> - `admins.enabled`：对称字段，便于将来多管理员场景下做"停用某个管理员"
+> - `feedbacks.image_urls`：JSON 数组，存 SRS UC-07 提到的 ≤3 张图片 URL（OSS key）
+> - `feedbacks.reply` + `reply_at` + `replied_by_admin_id`：SRS UC-13 管理员回复内容
+> - `feedbacks.status` 取值：`pending`（未处理）→ `processing`（处理中）→ `resolved`（已处理），枚举值由 M5 service 层用 Pydantic `Literal` 强校验
 
 ### 4.3 核心表 DDL 草案
 
 ```sql
+-- 前台用户
+CREATE TABLE users (
+  id               INT PRIMARY KEY AUTO_INCREMENT,
+  username         VARCHAR(64)  NOT NULL UNIQUE,
+  password_hash    VARCHAR(128) NOT NULL,
+  phone            VARCHAR(20)  NULL,
+  email            VARCHAR(128) NULL,
+  current_city_id  INT          NULL,
+  enabled          BOOLEAN      NOT NULL DEFAULT TRUE,
+  created_at       DATETIME     NOT NULL,
+  FOREIGN KEY (current_city_id) REFERENCES cities(id)
+);
+
+-- 后台管理员
+CREATE TABLE admins (
+  id             INT PRIMARY KEY AUTO_INCREMENT,
+  username       VARCHAR(64)  NOT NULL UNIQUE,
+  password_hash  VARCHAR(128) NOT NULL,
+  role           VARCHAR(32)  NOT NULL DEFAULT 'operator',
+  enabled        BOOLEAN      NOT NULL DEFAULT TRUE,
+  last_login_at  DATETIME     NULL,
+  created_at     DATETIME     NOT NULL
+);
+
 -- 城市
 CREATE TABLE cities (
   id          INT PRIMARY KEY AUTO_INCREMENT,
@@ -401,6 +432,23 @@ CREATE TABLE audit_logs (
   created_at   DATETIME     NOT NULL,
   FOREIGN KEY (admin_id) REFERENCES admins(id),
   INDEX idx_admin_time (admin_id, created_at DESC)
+);
+
+-- 用户反馈（含图片 + 管理员回复）
+CREATE TABLE feedbacks (
+  id                   INT PRIMARY KEY AUTO_INCREMENT,
+  user_id              INT          NOT NULL,
+  content              TEXT         NOT NULL,
+  contact              VARCHAR(128) NOT NULL DEFAULT '',
+  image_urls           JSON         NULL,              -- 最多 3 张图片 URL 列表（SRS UC-07）
+  status               VARCHAR(16)  NOT NULL DEFAULT 'pending',  -- pending/processing/resolved
+  reply                TEXT         NULL,              -- 管理员回复（SRS UC-13）
+  reply_at             DATETIME     NULL,
+  replied_by_admin_id  INT          NULL,
+  created_at           DATETIME     NOT NULL,
+  FOREIGN KEY (user_id)             REFERENCES users(id),
+  FOREIGN KEY (replied_by_admin_id) REFERENCES admins(id),
+  INDEX idx_feedbacks_status_time (status, created_at DESC)
 );
 ```
 
