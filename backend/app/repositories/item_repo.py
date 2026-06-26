@@ -94,3 +94,33 @@ def set_verified(db: Session, item: Item, verified: bool) -> Item:
     db.commit()
     db.refresh(item)
     return item
+
+
+def list_filtered(
+    db: Session,
+    *,
+    city_id: int | None = None,
+    category_id: int | None = None,
+    keyword: str | None = None,
+    verified: bool | None = None,
+    page: int = 1,
+    page_size: int = 20,
+) -> tuple[list[Item], int]:
+    """后台管理用：多条件组合筛选 + 分页。"""
+    q = db.query(Item)
+    if city_id is not None:
+        q = q.filter(Item.city_id == city_id)
+    if category_id is not None:
+        q = q.filter(Item.category_id == category_id)
+    if keyword:
+        q = q.filter(Item.canonical_name.ilike(f"%{keyword}%"))
+    if verified is not None:
+        q = q.filter(Item.verified.is_(verified))
+    total = q.count()
+    items = (
+        q.order_by(Item.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+    return items, total

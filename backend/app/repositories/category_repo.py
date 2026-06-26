@@ -33,3 +33,21 @@ def create(db: Session, *, city_id: int, name: str, code: str,
     db.commit()
     db.refresh(c)
     return c
+
+
+def list_all(db: Session) -> list[Category]:
+    """后台管理用：返回全部分类。"""
+    return db.query(Category).order_by(Category.city_id, Category.sort_order.asc()).all()
+
+
+def update(db: Session, cat: Category, **fields) -> Category:
+    for k, v in fields.items():
+        setattr(cat, k, v)
+    db.commit()
+    db.refresh(cat)
+    return cat
+
+
+def delete(db: Session, cat: Category) -> None:
+    db.delete(cat)
+    db.commit()

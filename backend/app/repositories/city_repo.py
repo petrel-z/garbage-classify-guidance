@@ -28,3 +28,21 @@ def create(db: Session, *, name: str, code: str,
     db.commit()
     db.refresh(c)
     return c
+
+
+def list_all(db: Session) -> list[City]:
+    """后台管理用：返回全部城市（含禁用）。"""
+    return db.query(City).order_by(City.sort_order.asc(), City.id.asc()).all()
+
+
+def update(db: Session, city: City, **fields) -> City:
+    for k, v in fields.items():
+        setattr(city, k, v)
+    db.commit()
+    db.refresh(city)
+    return city
+
+
+def delete(db: Session, city: City) -> None:
+    db.delete(city)
+    db.commit()

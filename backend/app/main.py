@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
 from app.db.session import get_db
+from app.api.admin import router as admin_router
 from app.api.recognition import router as recognition_router
 from app.repositories import city_repo
 from app.utils.logger import RequestIDMiddleware, configure_logging
@@ -40,6 +41,7 @@ def create_app() -> FastAPI:
     register_exception_handlers(app)
 
     # ===== 路由 =====
+    app.include_router(admin_router)
     app.include_router(recognition_router)
 
     @app.get("/health")
