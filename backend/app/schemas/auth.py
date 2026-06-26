@@ -1,13 +1,18 @@
 """认证相关 schema。"""
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class RegisterReq(BaseModel):
     """注册请求。"""
     username: str = Field(..., min_length=3, max_length=32)
     password: str = Field(..., min_length=8, max_length=64)
-    phone: str | None = Field(None, pattern=r"^1[3-9]\d{9}$")
-    email: str | None = Field(None, pattern=r"^[^@]+@[^@]+\.[^@]+$")
+    confirm_password: str = Field(..., min_length=8, max_length=64)
+
+    @model_validator(mode="after")
+    def passwords_match(self):
+        if self.password != self.confirm_password:
+            raise ValueError("两次密码不一致")
+        return self
 
 
 class LoginReq(BaseModel):
