@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { showToast, showLoadingToast, closeToast } from 'vant'
+import { showToast } from 'vant'
 import { useCityStore } from '@/stores/city'
 import { recognizeApi, type RecognizeResult } from '@/api/recognize'
 
@@ -12,6 +12,8 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const previewUrl = ref<string | null>(null)
 const selectedFile = ref<File | null>(null)
 const loading = ref(false)
+const loadingText = ref('')
+const errorMsg = ref('')
 
 function triggerFileInput() {
   fileInput.value?.click()
@@ -22,13 +24,11 @@ function onFileChange(e: Event) {
   const file = input.files?.[0]
   if (!file) return
 
-  // 验证文件大小 (≤ 5MB)
   if (file.size > 5 * 1024 * 1024) {
     showToast('图片过大，请压缩后重试')
     return
   }
 
-  // 验证文件类型
   if (!['image/jpeg', 'image/png', 'image/jpg'].includes(file.type)) {
     showToast('仅支持 JPG/PNG 格式')
     return
@@ -57,11 +57,11 @@ async function onSubmit() {
   }
 
   loading.value = true
-  showLoadingToast({ message: '识别中...', forbidClick: true })
+  loadingText.value = '识别中...'
 
   try {
     const res: any = await recognizeApi.byImage(selectedFile.value, cityStore.currentCityId)
-    closeToast()
+    loading.value = false
     const data: RecognizeResult = res.data
     router.push({
       path: '/result',
@@ -70,10 +70,9 @@ async function onSubmit() {
         data: JSON.stringify(data),
       },
     })
-  } catch (error) {
-    closeToast()
-  } finally {
+  } catch (error: any) {
     loading.value = false
+    errorMsg.value = error?.response?.data?.message || error?.message || '识别失败，请重试'
   }
 }
 </script>
@@ -134,6 +133,27 @@ async function onSubmit() {
         </ul>
       </div>
     </div>
+
+    <!-- 全屏 loading 遮罩 -->
+    <Teleport to="body">
+      <div v-if="loading" class="loading-overlay">
+        <div class="loading-box">
+          <van-loading type="spinner" size="36" />
+          <p>{{ loadingText }}</p>
+        </div>
+      </div>
+    </Teleport>
+
+    <!-- 错误提示 -->
+    <Teleport to="body">
+      <div v-if="errorMsg" class="loading-overlay" @click="errorMsg = ''">
+        <div class="error-box">
+          <van-icon name="warning-o" size="32" color="#E65100" />
+          <p>{{ errorMsg }}</p>
+          <van-button size="small" type="primary" @click="errorMsg = ''">知道了</van-button>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -221,5 +241,56 @@ async function onSubmit() {
   padding: 8px 0;
   font-size: 14px;
   color: var(--text-secondary);
+}
+</style>
+
+<style>
+/* loading 遮罩 — 全局样式，不 scoped */
+.loading-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 99999;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.loading-box {
+  background: #fff;
+  border-radius: 12px;
+  padding: 32px 40px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.loading-box p {
+  font-size: 15px;
+  color: #333;
+  margin: 0;
+}
+
+.error-box {
+  background: #fff;
+  border-radius: 12px;
+  padding: 32px 40px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  max-width: 300px;
+}
+
+.error-box p {
+  font-size: 15px;
+  color: #333;
+  margin: 0;
+  text-align: center;
+  line-height: 1.5;
 }
 </style>

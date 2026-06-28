@@ -49,10 +49,10 @@ function onTabChange(index: number) {
 .layout {
   min-height: 100vh;
   background: var(--bg-primary);
-  padding-bottom: 60px;
 }
 
 .tabbar {
+  z-index: 100;
   background: rgba(255, 255, 255, 0.95);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);

@@ -108,3 +108,13 @@ a {
 .safe-area-bottom {
   padding-bottom: env(safe-area-inset-bottom);
 }
+
+/* Vant 弹层层级提升 */
+.van-toast,
+.van-dialog,
+.van-notify,
+.van-action-sheet,
+.van-overlay,
+.van-popup {
+  z-index: 9999 !important;
+}
