@@ -50,11 +50,21 @@ function getCategoryIcon(code: string): string {
     </div>
 
     <div v-else-if="history" class="content">
-      <!-- 查询信息 -->
-      <div class="query-info">
-        <van-icon :name="history.query_type === 'photo' ? 'photograph' : 'search'" />
-        <span>{{ history.query_type === 'photo' ? '拍照识别' : '文字查询' }}</span>
-        <span v-if="history.query_text">：{{ history.query_text }}</span>
+      <!-- 拍照识别：展示图片 -->
+      <div v-if="history.query_type === 'photo'">
+        <div v-if="history.image_url" class="image-preview">
+          <img :src="history.image_url" alt="识别图片" />
+        </div>
+        <div class="query-tag">
+          <van-icon name="photograph" />
+          <span>拍照识别</span>
+        </div>
+      </div>
+
+      <!-- 文字查询：展示查询词 -->
+      <div v-else class="query-info">
+        <van-icon name="search" />
+        <span>文字查询：{{ history.query_text }}</span>
       </div>
 
       <!-- 结果列表 -->
@@ -118,10 +128,36 @@ function getCategoryIcon(code: string): string {
   gap: 8px;
   font-size: 14px;
   color: var(--text-secondary);
-  margin-bottom: 20px;
+  margin-bottom: 16px;
   padding: 12px 16px;
   background: var(--primary-bg);
   border-radius: var(--radius-md);
+}
+
+.query-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin-bottom: 16px;
+  padding: 6px 12px;
+  background: var(--primary-bg);
+  border-radius: var(--radius-full);
+}
+
+.image-preview {
+  margin-bottom: 20px;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-md);
+}
+
+.image-preview img {
+  width: 100%;
+  display: block;
+  max-height: 300px;
+  object-fit: cover;
 }
 
 .result-list {

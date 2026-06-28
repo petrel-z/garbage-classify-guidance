@@ -98,14 +98,8 @@ async def run_recognition_pipeline(
         image_bytes = _compress_image(image_bytes, mime)
         mime = "image/jpeg"
         logger.info("pipeline step1: 压缩后=%dKB", len(image_bytes) // 1024)
-        # 上传到 OSS 获取公开 URL（用于历史记录展示）
-        from app.utils.oss import upload_bytes
-        try:
-            oss_url = upload_bytes(image_bytes, ext="jpg")
-        except Exception as exc:
-            logger.warning("OSS 上传失败: %s", exc)
-            oss_url = None
         image_url = _bytes_to_data_url(image_bytes, mime)
+        oss_url = image_url  # 直接存 data URL，前端 <img> 可直接用
     elif image_url is None:
         raise ParamError("必须提供 image 或 image_url")
 

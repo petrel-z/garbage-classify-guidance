@@ -105,7 +105,12 @@ function getCategoryCode(item: HistoryItem): string {
           class="history-item"
           @click="goDetail(item)"
         >
+          <!-- 图片缩略图 -->
+          <div v-if="item.image_url" class="item-thumb">
+            <img :src="item.image_url" alt="识别图片" />
+          </div>
           <div
+            v-else
             class="category-bar"
             :class="`category-${getCategoryCode(item)}`"
           />
@@ -117,6 +122,9 @@ function getCategoryCode(item: HistoryItem): string {
             <div class="item-meta">
               <van-icon :name="item.query_type === 'photo' ? 'photograph' : 'search'" />
               <span>{{ item.query_type === 'photo' ? '拍照识别' : '文字查询' }}</span>
+              <span v-if="item.result_json?.items?.length > 1" class="item-count">
+                · {{ item.result_json.items.length }}个物品
+              </span>
             </div>
           </div>
           <van-button
@@ -162,10 +170,28 @@ function getCategoryCode(item: HistoryItem): string {
   transform: scale(0.98);
 }
 
+.item-thumb {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.item-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 .category-bar {
   width: 4px;
   height: 40px;
   border-radius: 2px;
+}
+
+.item-count {
+  color: var(--primary);
 }
 
 .category-bar.category-recyclable {

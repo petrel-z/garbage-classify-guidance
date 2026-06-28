@@ -7,18 +7,17 @@ export interface HistoryItem {
   image_url: string | null
   result_json: {
     items: Array<{
+      item_id?: number
       name: string
       category_code: string
       category_name: string
       category_color: string
       definition: string
       processing_method: string
-      disposal_notes: string
-      confidence: number
-      source: string
+      disposal_notes?: string
+      confidence?: number
+      source?: string
     }>
-    query_text?: string
-    image_url?: string
   }
   created_at: string
 }
