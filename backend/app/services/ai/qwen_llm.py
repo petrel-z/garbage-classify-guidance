@@ -71,7 +71,10 @@ async def call_with_schema(
     for attempt in range(max_retries + 1):
         payload = {
             "model": used_model,
-            "messages": [{"role": "user", "content": current_prompt}],
+            "messages": [
+                {"role": "system", "content": "You are a helpful assistant. Always respond with valid JSON."},
+                {"role": "user", "content": current_prompt},
+            ],
             "response_format": {"type": "json_object"},
             "temperature": temperature,
         }

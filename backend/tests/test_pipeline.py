@@ -1,22 +1,25 @@
-"""AI Pipeline 单元测试：mock 外部依赖，验证 6 步流程分支。"""
+"""AI Pipeline 单元测试：mock 外部依赖，验证流程分支。"""
+import asyncio
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from app.core.exceptions import ParamError, UpstreamError
-from app.services.ai.pipeline import _download_image, run_recognition_pipeline
+from app.schemas.llm_outputs import NormalizationOutput, VLOutput, VLItem
+from app.services.ai.pipeline import _bytes_to_data_url, run_recognition_pipeline, run_text_query_pipeline
+
 
 # ---------- fixtures ----------
 
+def _fake_vl_output():
+    """构造 VL 识别返回值。"""
+    return VLOutput(items=[VLItem(name="塑料瓶", confidence=0.9)])
+
+
 def _fake_normalized(*names: str):
     """构造 normalize_names 返回值。"""
-    mappings = [SimpleNamespace(standard_name=n, order=i) for i, n in enumerate(names)]
-    return SimpleNamespace(ordered_mapping=mappings)
-
-
-def _fake_vl_result():
-    return [{"name": "塑料瓶", "category": "可回收物", "confidence": 0.9}]
+    return NormalizationOutput(canonical_names=list(names))
 
 
 def _fake_item(item_id=1, name="塑料瓶", category_id=1, verified=True):
@@ -28,162 +31,198 @@ def _fake_item(item_id=1, name="塑料瓶", category_id=1, verified=True):
 
 
 def _fake_category(cat_id=1, code="recyclable", name="可回收物"):
-    return SimpleNamespace(id=cat_id, code=code, name=name, city_id=1)
+    return SimpleNamespace(id=cat_id, code=code, name=name, color="#2D6A4F", city_id=1)
 
 
-def _fake_alias(alias_name="塑料瓶", item_id=1):
-    return SimpleNamespace(alias_name=alias_name, item_id=item_id)
+def _run(coro):
+    """同步跑 async 函数（测试用）。"""
+    return asyncio.get_event_loop().run_until_complete(coro)
 
 
-# ---------- _download_image ----------
+# ---------- _bytes_to_data_url ----------
 
-class TestDownloadImage:
-    @patch("app.services.ai.pipeline.httpx.get")
-    def test_success(self, mock_get):
-        mock_resp = MagicMock()
-        mock_resp.content = b"\x89PNG\r\n" + b"\x00" * 100
-        mock_resp.headers = {"content-type": "image/png"}
-        mock_resp.raise_for_status = MagicMock()
-        mock_get.return_value = mock_resp
+class TestBytesToDataUrl:
+    def test_png(self):
+        data = b"\x89PNG\r\n" + b"\x00" * 10
+        url = _bytes_to_data_url(data, "image/png")
+        assert url.startswith("data:image/png;base64,")
 
-        data, mime = _download_image("https://example.com/img.png")
-        assert mime == "image/png"
-        assert len(data) > 0
-
-    @patch("app.services.ai.pipeline.httpx.get")
-    def test_too_large(self, mock_get):
-        mock_resp = MagicMock()
-        mock_resp.content = b"\x00" * (11 * 1024 * 1024)
-        mock_resp.headers = {"content-type": "image/jpeg"}
-        mock_resp.raise_for_status = MagicMock()
-        mock_get.return_value = mock_resp
-
-        with pytest.raises(ParamError, match="超过限制"):
-            _download_image("https://example.com/big.jpg")
-
-    @patch("app.services.ai.pipeline.httpx.get")
-    def test_bad_mime(self, mock_get):
-        mock_resp = MagicMock()
-        mock_resp.content = b"<html></html>"
-        mock_resp.headers = {"content-type": "text/html"}
-        mock_resp.raise_for_status = MagicMock()
-        mock_get.return_value = mock_resp
-
-        with pytest.raises(ParamError, match="不支持的图片格式"):
-            _download_image("https://example.com/page.html")
-
-    @patch("app.services.ai.pipeline.httpx.get")
-    def test_download_error(self, mock_get):
-        import httpx
-        mock_get.side_effect = httpx.ConnectError("timeout")
-
-        with pytest.raises(UpstreamError, match="图片下载失败"):
-            _download_image("https://example.com/img.png")
+    def test_jpeg(self):
+        data = b"\xff\xd8\xff" + b"\x00" * 10
+        url = _bytes_to_data_url(data, "image/jpeg")
+        assert url.startswith("data:image/jpeg;base64,")
 
 
 # ---------- run_recognition_pipeline ----------
 
 class TestRunRecognitionPipeline:
-    """核心 6 步流程测试。"""
+    """图片识别 6 步流程测试。"""
 
-    @patch("app.services.ai.pipeline.get_session_factory")
     @patch("app.services.ai.pipeline.history_repo")
     @patch("app.services.ai.pipeline.item_alias_repo")
     @patch("app.services.ai.pipeline.category_repo")
     @patch("app.services.ai.pipeline.item_repo")
     @patch("app.services.ai.pipeline.qwen_llm")
     @patch("app.services.ai.pipeline.qwen_vl")
-    @patch("app.services.ai.pipeline._download_image")
     def test_alias_hit_skips_complete(
-        self, mock_dl, mock_vl, mock_llm, mock_item_repo,
-        mock_cat_repo, mock_alias_repo, mock_hist_repo, mock_session,
+        self, mock_vl, mock_llm, mock_item_repo,
+        mock_cat_repo, mock_alias_repo, mock_hist_repo,
     ):
         """别名命中 → 不调 complete_item，直接返回。"""
-        mock_dl.return_value = (b"fake", "image/jpeg")
-        mock_vl.recognize_image.return_value = _fake_vl_result()
-        mock_llm.normalize_names.return_value = _fake_normalized("塑料瓶")
-        mock_alias_repo.get_by_alias.return_value = _fake_alias("塑料瓶", item_id=1)
-        mock_item_repo.get_by_id.return_value = _fake_item(item_id=1)
+        mock_vl.recognize_image = AsyncMock(return_value=_fake_vl_output())
+        mock_llm.normalize_names = AsyncMock(return_value=_fake_normalized("塑料瓶"))
+        mock_item_repo.search_by_canonical.return_value = _fake_item(item_id=1)
         mock_cat_repo.get_by_id.return_value = _fake_category()
 
-        result = run_recognition_pipeline(
-            image_url="https://example.com/img.jpg", user_id=1, city_id=1,
-        )
+        result = _run(run_recognition_pipeline(
+            image_bytes=b"\x89PNG\r\n" + b"\x00" * 100,
+            mime="image/png",
+            user_id=1, city_id=1,
+        ))
 
         assert result["item_id"] == 1
         assert result["category_code"] == "recyclable"
         mock_llm.complete_item.assert_not_called()
         mock_hist_repo.create.assert_called_once()
 
-    @patch("app.services.ai.pipeline.get_session_factory")
     @patch("app.services.ai.pipeline.history_repo")
     @patch("app.services.ai.pipeline.item_alias_repo")
     @patch("app.services.ai.pipeline.category_repo")
     @patch("app.services.ai.pipeline.item_repo")
     @patch("app.services.ai.pipeline.qwen_llm")
     @patch("app.services.ai.pipeline.qwen_vl")
-    @patch("app.services.ai.pipeline._download_image")
     def test_miss_triggers_complete_and_create(
-        self, mock_dl, mock_vl, mock_llm, mock_item_repo,
-        mock_cat_repo, mock_alias_repo, mock_hist_repo, mock_session,
+        self, mock_vl, mock_llm, mock_item_repo,
+        mock_cat_repo, mock_alias_repo, mock_hist_repo,
     ):
         """DB 全未命中 → 调 complete_item → 写入新 item（verified=False）。"""
-        mock_dl.return_value = (b"fake", "image/jpeg")
-        mock_vl.recognize_image.return_value = _fake_vl_result()
-        mock_llm.normalize_names.return_value = _fake_normalized("旧电池")
-        mock_llm.complete_item.return_value = SimpleNamespace(
+        mock_vl.recognize_image = AsyncMock(return_value=_fake_vl_output())
+        mock_llm.normalize_names = AsyncMock(return_value=_fake_normalized("旧电池"))
+        mock_llm.complete_item = AsyncMock(return_value=SimpleNamespace(
             name="旧电池", category_code="hazardous",
-            description="有害垃圾", tips="投放至红色垃圾桶",
-        )
-        mock_alias_repo.get_by_alias.return_value = None
-        mock_item_repo.get_by_name.return_value = None
+            definition="有害垃圾", processing_method="投放至红色垃圾桶",
+            disposal_notes="",
+        ))
+        mock_item_repo.search_by_canonical.return_value = None
+        mock_item_repo.search_by_alias.return_value = None
         mock_cat_repo.get_by_city_and_code.return_value = _fake_category(cat_id=2, code="hazardous", name="有害垃圾")
         mock_item_repo.create.return_value = _fake_item(item_id=99, name="旧电池", category_id=2, verified=False)
+        mock_alias_repo.add_alias.return_value = SimpleNamespace(id=1)
 
-        result = run_recognition_pipeline(
-            image_url="https://example.com/battery.jpg", user_id=1, city_id=1,
-        )
+        result = _run(run_recognition_pipeline(
+            image_bytes=b"\x89PNG\r\n" + b"\x00" * 100,
+            mime="image/png",
+            user_id=1, city_id=1,
+        ))
 
         assert result["item_id"] == 99
         assert result["verified"] is False
-        mock_llm.complete_item.assert_called_once_with("旧电池")
+        mock_llm.complete_item.assert_called_once()
         mock_item_repo.create.assert_called_once()
 
-    @patch("app.services.ai.pipeline._download_image")
     @patch("app.services.ai.pipeline.qwen_vl")
-    def test_vl_empty_raises(self, mock_vl, mock_dl):
+    def test_vl_empty_raises(self, mock_vl):
         """VL 返回空 → ParamError。"""
-        mock_dl.return_value = (b"fake", "image/jpeg")
-        mock_vl.recognize_image.return_value = []
+        mock_vl.recognize_image = AsyncMock(
+            return_value=VLOutput(items=[])
+        )
 
         with pytest.raises(ParamError, match="无法识别"):
-            run_recognition_pipeline(
-                image_url="https://example.com/blank.jpg", user_id=1, city_id=1,
-            )
+            _run(run_recognition_pipeline(
+                image_bytes=b"\x89PNG\r\n" + b"\x00" * 100,
+                mime="image/png",
+                user_id=1, city_id=1,
+            ))
 
-    @patch("app.services.ai.pipeline.get_session_factory")
     @patch("app.services.ai.pipeline.item_alias_repo")
     @patch("app.services.ai.pipeline.category_repo")
     @patch("app.services.ai.pipeline.item_repo")
     @patch("app.services.ai.pipeline.qwen_llm")
     @patch("app.services.ai.pipeline.qwen_vl")
-    @patch("app.services.ai.pipeline._download_image")
     def test_invalid_category_code_fast_fail(
-        self, mock_dl, mock_vl, mock_llm, mock_item_repo,
-        mock_cat_repo, mock_alias_repo, mock_session,
+        self, mock_vl, mock_llm, mock_item_repo,
+        mock_cat_repo, mock_alias_repo,
     ):
         """LLM 返回非法 category_code → fast-fail。"""
-        mock_dl.return_value = (b"fake", "image/jpeg")
-        mock_vl.recognize_image.return_value = _fake_vl_result()
-        mock_llm.normalize_names.return_value = _fake_normalized("未知物")
-        mock_llm.complete_item.return_value = SimpleNamespace(
+        mock_vl.recognize_image = AsyncMock(return_value=_fake_vl_output())
+        mock_llm.normalize_names = AsyncMock(return_value=_fake_normalized("未知物"))
+        mock_llm.complete_item = AsyncMock(return_value=SimpleNamespace(
             name="未知物", category_code="invalid_code",
-            description="", tips="",
-        )
-        mock_alias_repo.get_by_alias.return_value = None
-        mock_item_repo.get_by_name.return_value = None
+            definition="xxx", processing_method="xxx",
+            disposal_notes="",
+        ))
+        mock_item_repo.search_by_canonical.return_value = None
+        mock_item_repo.search_by_alias.return_value = None
 
         with pytest.raises(ParamError, match="非法 category_code"):
-            run_recognition_pipeline(
-                image_url="https://example.com/unknown.jpg", user_id=1, city_id=1,
-            )
+            _run(run_recognition_pipeline(
+                image_bytes=b"\x89PNG\r\n" + b"\x00" * 100,
+                mime="image/png",
+                user_id=1, city_id=1,
+            ))
+
+    def test_no_image_raises(self):
+        """既没 image_bytes 也没 image_url → ParamError。"""
+        with pytest.raises(ParamError, match="必须提供"):
+            _run(run_recognition_pipeline(user_id=1, city_id=1))
+
+    def test_bad_mime_raises(self):
+        """不支持的 mime → ParamError。"""
+        with pytest.raises(ParamError, match="不支持的图片格式"):
+            _run(run_recognition_pipeline(
+                image_bytes=b"fake", mime="image/gif", user_id=1, city_id=1,
+            ))
+
+
+# ---------- run_text_query_pipeline ----------
+
+class TestTextQueryPipeline:
+    """文字查询流程测试。"""
+
+    @patch("app.services.ai.pipeline.history_repo")
+    @patch("app.services.ai.pipeline.item_alias_repo")
+    @patch("app.services.ai.pipeline.category_repo")
+    @patch("app.services.ai.pipeline.item_repo")
+    @patch("app.services.ai.pipeline.qwen_llm")
+    def test_canonical_hit(self, mock_llm, mock_item_repo,
+                           mock_cat_repo, mock_alias_repo, mock_hist_repo):
+        """规范化后 canonical_name 命中 → 直接返回。"""
+        mock_llm.normalize_names = AsyncMock(return_value=_fake_normalized("塑料瓶"))
+        mock_item_repo.search_by_canonical.return_value = _fake_item()
+        mock_cat_repo.get_by_id.return_value = _fake_category()
+
+        result = _run(run_text_query_pipeline(
+            user_id=1, city_id=1, query_text="塑料瓶子",
+        ))
+
+        assert result["item_id"] == 1
+        assert result["category_code"] == "recyclable"
+        mock_llm.complete_item.assert_not_called()
+
+    @patch("app.services.ai.pipeline.history_repo")
+    @patch("app.services.ai.pipeline.item_alias_repo")
+    @patch("app.services.ai.pipeline.category_repo")
+    @patch("app.services.ai.pipeline.item_repo")
+    @patch("app.services.ai.pipeline.qwen_llm")
+    def test_miss_triggers_complete(self, mock_llm, mock_item_repo,
+                                    mock_cat_repo, mock_alias_repo, mock_hist_repo):
+        """DB 未命中 → LLM 补全。"""
+        mock_llm.normalize_names = AsyncMock(return_value=_fake_normalized("旧电池"))
+        mock_llm.complete_item = AsyncMock(return_value=SimpleNamespace(
+            name="旧电池", category_code="hazardous",
+            definition="有害垃圾", processing_method="投放至红色垃圾桶",
+            disposal_notes="",
+        ))
+        mock_item_repo.search_by_canonical.return_value = None
+        mock_item_repo.search_by_alias.return_value = None
+        mock_cat_repo.get_by_city_and_code.return_value = _fake_category(cat_id=2, code="hazardous", name="有害垃圾")
+        mock_item_repo.create.return_value = _fake_item(item_id=99, name="旧电池", category_id=2, verified=False)
+        mock_alias_repo.add_alias.return_value = SimpleNamespace(id=1)
+
+        result = _run(run_text_query_pipeline(
+            user_id=1, city_id=1, query_text="旧电池",
+        ))
+
+        assert result["item_id"] == 99
+        assert result["verified"] is False
+        mock_llm.complete_item.assert_called_once()

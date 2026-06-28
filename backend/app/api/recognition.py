@@ -35,7 +35,7 @@ async def recognize(
     if len(data) > _MAX_BYTES:
         raise ParamError(f"图片大小超过限制（最大 {_MAX_BYTES // 1024 // 1024}MB）")
 
-    result = run_recognition_pipeline(
+    result = await run_recognition_pipeline(
         user_id=current_user.id,
         city_id=current_user.current_city_id,
         image_bytes=data,

@@ -1,6 +1,6 @@
 """识别 API 集成测试：TestClient + mock pipeline。"""
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
@@ -42,7 +42,7 @@ client = TestClient(app)
 # ---------- tests ----------
 
 class TestRecognitionAPI:
-    @patch("app.api.recognition.run_recognition_pipeline")
+    @patch("app.api.recognition.run_recognition_pipeline", new_callable=AsyncMock)
     def test_recognize_success(self, mock_pipeline):
         mock_pipeline.return_value = _FAKE_RESULT
 

@@ -1,134 +1,92 @@
-"""前台识别 API（M7 联调前使用 mock 数据）。"""
-from fastapi import APIRouter, Depends, UploadFile, File, Form
-from sqlalchemy.orm import Session
+"""前台识别 API：接入真实 AI Pipeline。"""
+import logging
 
-from app.core.deps import get_current_user, get_db, CurrentUser
-from app.repositories import history_repo
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+
+from app.core.deps import CurrentUser, get_current_user
+from app.core.exceptions import ParamError
+from app.services.ai.pipeline import run_recognition_pipeline, run_text_query_pipeline
+from app.utils.throttle import check_rate_limit
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/recognize", tags=["前台识别"])
 
-
-# Mock 分类数据
-MOCK_CATEGORIES = {
-    "recyclable": {
-        "category_name": "可回收物",
-        "category_color": "#2D6A4F",
-        "definition": "可再生循环利用的废弃物",
-        "processing_method": "清洁干燥后投入可回收物桶",
-        "disposal_notes": "请保持清洁，避免污染",
-    },
-    "hazardous": {
-        "category_name": "有害垃圾",
-        "category_color": "#E63946",
-        "definition": "对人体健康或自然环境造成危害的废弃物",
-        "processing_method": "密封后投入有害垃圾桶",
-        "disposal_notes": "请勿混入其他垃圾",
-    },
-    "wet": {
-        "category_name": "厨余垃圾",
-        "category_color": "#8B5E3C",
-        "definition": "易腐烂的有机废弃物",
-        "processing_method": "沥干水分后投入厨余垃圾桶",
-        "disposal_notes": "请勿混入塑料袋",
-    },
-    "dry": {
-        "category_name": "其他垃圾",
-        "category_color": "#6C757D",
-        "definition": "除以上三类外的其他废弃物",
-        "processing_method": "投入其他垃圾桶",
-        "disposal_notes": "请尽量减少产生",
-    },
-}
-
-# Mock 识别结果
-MOCK_ITEMS = [
-    {"name": "塑料瓶", "category_code": "recyclable", "confidence": 0.95},
-    {"name": "苹果核", "category_code": "wet", "confidence": 0.92},
-    {"name": "电池", "category_code": "hazardous", "confidence": 0.88},
-    {"name": "纸巾", "category_code": "dry", "confidence": 0.85},
-]
+_MAX_BYTES = 10 * 1024 * 1024
+_ALLOWED_MIMES = {"image/jpeg", "image/png", "image/webp"}
 
 
-def _build_mock_response(items: list[dict], query_text: str = None, image_url: str = None) -> dict:
-    """构建 mock 响应。"""
-    result_items = []
-    for item in items:
-        cat = MOCK_CATEGORIES[item["category_code"]]
-        result_items.append({
-            "name": item["name"],
-            "category_code": item["category_code"],
-            "category_name": cat["category_name"],
-            "category_color": cat["category_color"],
-            "definition": cat["definition"],
-            "processing_method": cat["processing_method"],
-            "disposal_notes": cat["disposal_notes"],
-            "confidence": item["confidence"],
-            "source": "db_hit",
-        })
+def _ok(data, request_id: str = "") -> dict:
+    return {"code": 2000, "message": "ok", "request_id": request_id, "data": data}
 
-    return {
-        "code": 2000,
-        "message": "ok",
-        "data": {
-            "items": result_items,
-            "query_text": query_text,
-            "image_url": image_url,
-        },
+
+def _wrap_result(pipeline_result: dict) -> dict:
+    """将 pipeline 单条结果包装为前端期望的 items 数组格式。"""
+    item = {
+        "name": pipeline_result.get("name"),
+        "category_code": pipeline_result.get("category_code"),
+        "category_name": pipeline_result.get("category_name"),
+        "category_color": pipeline_result.get("category_color"),
+        "definition": pipeline_result.get("description"),
+        "processing_method": pipeline_result.get("tips"),
+        "disposal_notes": "",
+        "source": "llm_generated" if not pipeline_result.get("verified") else "db_hit",
     }
+    return {"items": [item]}
 
 
-@router.post("/image", response_model=dict)
+def _enforce_rate_limit(user_id: int) -> None:
+    """识别接口限流：10 次/分钟/用户。"""
+    ok, remaining = check_rate_limit(
+        f"user:{user_id}:recognize", limit=10, window_seconds=60,
+    )
+    if not ok:
+        raise ParamError("操作太频繁，请稍后再试（限流 10 次/分钟）")
+
+
+@router.post("/image")
 async def recognize_image(
+    request: Request,
     file: UploadFile = File(...),
     city_id: int = Form(...),
     current_user: CurrentUser = Depends(get_current_user),
-    db: Session = Depends(get_db),
 ):
-    """拍照识别（mock）。M7 联调时替换为真实实现。"""
-    # Mock 返回前 2 个物品
-    mock_items = MOCK_ITEMS[:2]
-    response = _build_mock_response(mock_items, image_url=f"mock://uploads/{file.filename}")
+    """图片识别垃圾分类（真实 AI Pipeline）。"""
+    _enforce_rate_limit(current_user.id)
 
-    # 写入历史记录
-    history_repo.create(
-        db,
+    if file.content_type not in _ALLOWED_MIMES:
+        raise ParamError(
+            f"不支持的图片格式: {file.content_type}，仅支持 JPEG/PNG/WebP"
+        )
+
+    data = await file.read()
+    if len(data) > _MAX_BYTES:
+        raise ParamError(f"图片大小超过限制（最大 {_MAX_BYTES // 1024 // 1024}MB）")
+
+    result = await run_recognition_pipeline(
         user_id=current_user.id,
-        query_type="photo",
-        image_url=response["data"]["image_url"],
-        result_json=response["data"],
+        city_id=city_id,
+        image_bytes=data,
+        mime=file.content_type,
     )
 
-    return response
+    return _ok(_wrap_result(result), getattr(request.state, "request_id", ""))
 
 
-@router.post("/text", response_model=dict)
-def recognize_text(
-    query_text: str = Form(...),
+@router.post("/text")
+async def recognize_text(
+    request: Request,
+    query_text: str = Form(..., min_length=1, max_length=100),
     city_id: int = Form(...),
     current_user: CurrentUser = Depends(get_current_user),
-    db: Session = Depends(get_db),
 ):
-    """文字查询（mock）。M7 联调时替换为真实实现。"""
-    # 根据输入匹配 mock 数据
-    matched = None
-    for item in MOCK_ITEMS:
-        if item["name"] in query_text or query_text in item["name"]:
-            matched = item
-            break
+    """文字查询垃圾分类（真实 AI Pipeline）。"""
+    _enforce_rate_limit(current_user.id)
 
-    if not matched:
-        # 默认返回第一个
-        matched = MOCK_ITEMS[0]
-
-    response = _build_mock_response([matched], query_text=query_text)
-
-    # 写入历史记录
-    history_repo.create(
-        db,
+    result = await run_text_query_pipeline(
         user_id=current_user.id,
-        query_type="text",
+        city_id=city_id,
         query_text=query_text,
-        result_json=response["data"],
     )
 
-    return response
+    return _ok(_wrap_result(result), getattr(request.state, "request_id", ""))

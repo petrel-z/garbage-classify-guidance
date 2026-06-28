@@ -4,7 +4,7 @@ import router from '@/router'
 
 const request = axios.create({
   baseURL: '/api/v1/frontend',
-  timeout: 10000,
+  timeout: 60000,
 })
 
 // 请求拦截器：注入 token

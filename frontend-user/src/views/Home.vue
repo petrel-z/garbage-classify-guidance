@@ -19,6 +19,7 @@ onMounted(() => {
 })
 
 function onSearch() {
+  if (loading.value) return
   if (!searchText.value.trim()) {
     showToast('请输入垃圾名称')
     return
@@ -82,11 +83,12 @@ function selectCity(city: { id: number; name: string }) {
           v-model="searchText"
           placeholder="输入垃圾名称，如：塑料瓶"
           shape="round"
+          show-action
           :disabled="loading"
           @search="onSearch"
         >
           <template #action>
-            <span @click="onSearch">搜索</span>
+            <span @click="onSearch">{{ loading ? '查询中...' : '搜索' }}</span>
           </template>
         </van-search>
       </div>
