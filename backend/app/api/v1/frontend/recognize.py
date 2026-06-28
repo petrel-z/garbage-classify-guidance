@@ -20,19 +20,21 @@ def _ok(data, request_id: str = "") -> dict:
     return {"code": 2000, "message": "ok", "request_id": request_id, "data": data}
 
 
-def _wrap_result(pipeline_result: dict) -> dict:
-    """将 pipeline 单条结果包装为前端期望的 items 数组格式。"""
-    item = {
-        "name": pipeline_result.get("name"),
-        "category_code": pipeline_result.get("category_code"),
-        "category_name": pipeline_result.get("category_name"),
-        "category_color": pipeline_result.get("category_color"),
-        "definition": pipeline_result.get("description"),
-        "processing_method": pipeline_result.get("tips"),
-        "disposal_notes": "",
-        "source": "llm_generated" if not pipeline_result.get("verified") else "db_hit",
-    }
-    return {"items": [item]}
+def _wrap_results(pipeline_results: list[dict]) -> dict:
+    """将 pipeline 结果列表包装为前端期望的 items 数组格式。"""
+    items = []
+    for r in pipeline_results:
+        items.append({
+            "name": r.get("name"),
+            "category_code": r.get("category_code"),
+            "category_name": r.get("category_name"),
+            "category_color": r.get("category_color"),
+            "definition": r.get("definition"),
+            "processing_method": r.get("processing_method"),
+            "disposal_notes": "",
+            "source": "llm_generated" if not r.get("verified") else "db_hit",
+        })
+    return {"items": items}
 
 
 def _enforce_rate_limit(user_id: int) -> None:
@@ -70,7 +72,7 @@ async def recognize_image(
         mime=file.content_type,
     )
 
-    return _ok(_wrap_result(result), getattr(request.state, "request_id", ""))
+    return _ok(_wrap_results(result), getattr(request.state, "request_id", ""))
 
 
 @router.post("/text")
@@ -89,4 +91,4 @@ async def recognize_text(
         query_text=query_text,
     )
 
-    return _ok(_wrap_result(result), getattr(request.state, "request_id", ""))
+    return _ok(_wrap_results(result), getattr(request.state, "request_id", ""))

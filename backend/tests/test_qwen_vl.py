@@ -14,8 +14,7 @@ import json
 import httpx
 import pytest
 
-from app.services.ai.qwen_vl import recognize_image, VLRecognitionError
-from app.services.ai.qwen_llm import LLMUpstreamError
+from app.services.ai.qwen_vl import recognize_image, VLRecognitionError, VLUpstreamError
 
 
 class _MockRouter:
@@ -106,10 +105,10 @@ def test_recognize_image_uses_vl_model(mock_qwen):
 
 
 def test_recognize_image_upstream_error_propagates(mock_qwen):
-    """上游 500 → LLMUpstreamError 透传（让 M7 决定怎么降级）。"""
+    """上游 500 → VLUpstreamError 透传。"""
     mock_qwen.set_responses([httpx.Response(500, json={"error": "boom"})])
 
-    with pytest.raises(LLMUpstreamError):
+    with pytest.raises(VLUpstreamError):
         asyncio.run(recognize_image("https://oss.example.com/x.jpg"))
 
 

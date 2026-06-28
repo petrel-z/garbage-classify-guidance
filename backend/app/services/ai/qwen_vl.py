@@ -79,8 +79,12 @@ async def recognize_image(image_url: str) -> VLOutput:
     except (KeyError, IndexError) as e:
         raise VLUpstreamError(f"VL 响应结构异常: {e}") from e
 
+    logger.info("VL raw response: %s", content[:500])
+
     # 从回复中提取 JSON（VL 模型可能返回带 markdown 代码块的文本）
     items = _parse_vl_response(content)
+
+    logger.info("VL parsed items: %s", items)
 
     result = VLOutput(items=items)
     if not result.items:

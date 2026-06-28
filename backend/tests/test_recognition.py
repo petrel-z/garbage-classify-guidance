@@ -11,16 +11,16 @@ from app.main import app
 # ---------- fixtures ----------
 
 _FAKE_USER = SimpleNamespace(id=1, current_city_id=1)
-_FAKE_RESULT = {
+_FAKE_RESULT = [{
     "item_id": 1,
     "name": "塑料瓶",
     "alias_matched": "塑料瓶",
     "category_code": "recyclable",
     "category_name": "可回收物",
     "definition": "容器",
-    "tips": "清洗后投放",
+    "processing_method": "清洗后投放",
     "verified": True,
-}
+}]
 
 
 def _override_auth():
@@ -54,8 +54,9 @@ class TestRecognitionAPI:
         assert resp.status_code == 200
         body = resp.json()
         assert body["code"] == 2000
-        assert body["data"]["item_id"] == 1
-        assert body["data"]["category_code"] == "recyclable"
+        assert len(body["data"]["items"]) == 1
+        assert body["data"]["items"][0]["item_id"] == 1
+        assert body["data"]["items"][0]["category_code"] == "recyclable"
 
     def test_recognize_no_auth(self):
         """未登录 → 401。"""

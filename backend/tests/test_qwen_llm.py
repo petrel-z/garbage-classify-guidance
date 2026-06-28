@@ -138,7 +138,7 @@ def test_normalize_names_uses_llm_with_prompt(mock_qwen):
 
     assert result.canonical_names == ["苹果核", "塑料袋"]
     # 验证 prompt 里有 raw_names
-    sent = json.loads(mock_qwen.calls[0].content)["messages"][0]["content"]
+    sent = json.loads(mock_qwen.calls[0].content)["messages"][1]["content"]
     assert "吃剩的苹果核" in sent
     assert "规范化" in sent
 
@@ -196,7 +196,7 @@ def test_complete_item_uses_prompt_with_name_and_city(mock_qwen, db_session, sh_
 
     assert result.category_code == "wet"
     assert result.definition == "水果食用后的果核残余"
-    sent = json.loads(mock_qwen.calls[0].content)["messages"][0]["content"]
+    sent = json.loads(mock_qwen.calls[0].content)["messages"][1]["content"]
     assert "苹果核" in sent
     assert "上海" in sent
 

@@ -46,5 +46,5 @@ async def recognize(
         "code": 2000,
         "message": "ok",
         "request_id": getattr(request.state, "request_id", ""),
-        "data": result,
+        "data": {"items": result},
     }
