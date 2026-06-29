@@ -174,6 +174,8 @@ const handleAdd = () => {
 const handleEdit = async (row: Item) => {
   isEdit.value = true
   dialogTitle.value = '编辑条目'
+
+  // 先用列表数据填充基本信息
   form.value = {
     id: row.id,
     canonical_name: row.canonical_name,
@@ -183,7 +185,24 @@ const handleEdit = async (row: Item) => {
     processing_method: '',
     disposal_notes: '',
   }
-  // 获取详情（后端需要返回完整信息）
+
+  // 调用详情接口获取完整信息
+  try {
+    const res: any = await request.get(`/items/${row.id}`)
+    const detail = res.data
+    form.value = {
+      id: detail.id,
+      canonical_name: detail.canonical_name,
+      city_id: detail.city_id,
+      category_id: detail.category_id,
+      definition: detail.definition || '',
+      processing_method: detail.processing_method || '',
+      disposal_notes: detail.disposal_notes || '',
+    }
+  } catch (error) {
+    // 错误已在拦截器中处理
+  }
+
   aliasList.value = []
   aliasInput.value = ''
   dialogVisible.value = true
@@ -309,7 +328,7 @@ onMounted(() => {
     <!-- 搜索栏 -->
     <el-form :inline="true" class="search-form">
       <el-form-item label="城市">
-        <el-select v-model="filters.city_id" placeholder="全部城市" clearable>
+        <el-select v-model="filters.city_id" placeholder="全部城市" clearable style="width: 140px">
           <el-option
             v-for="city in cities"
             :key="city.id"
@@ -319,7 +338,7 @@ onMounted(() => {
         </el-select>
       </el-form-item>
       <el-form-item label="分类">
-        <el-select v-model="filters.category_id" placeholder="全部分类" clearable>
+        <el-select v-model="filters.category_id" placeholder="全部分类" clearable style="width: 140px">
           <el-option
             v-for="cat in categories"
             :key="cat.id"
@@ -340,7 +359,7 @@ onMounted(() => {
     <!-- 表格 -->
     <el-table :data="items" v-loading="loading" border stripe>
       <el-table-column prop="id" label="ID" width="80" />
-      <el-table-column prop="canonical_name" label="条目名称" min-width="150" />
+      <el-table-column prop="canonical_name" label="条目名称" min-width="120" />
       <el-table-column label="城市" width="100">
         <template #default="{ row }">
           {{ getCityName(row.city_id) }}
@@ -358,14 +377,14 @@ onMounted(() => {
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="80">
+      <el-table-column label="状态" min-width="120">
         <template #default="{ row }">
           <el-tag :type="row.verified ? 'success' : 'danger'">
             {{ row.verified ? '已审核' : '待审核' }}
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="250" fixed="right">
+      <el-table-column label="操作" min-width="250" fixed="right">
         <template #default="{ row }">
           <el-button type="primary" :icon="Edit" link @click="handleEdit(row)">
             编辑

@@ -167,19 +167,20 @@ def create_category(city_id: int, name: str, code: str, color: str,
 
 
 @router.put("/categories/{cat_id}")
-def update_category(cat_id: int, name: str | None = None, color: str | None = None,
-                    sort_order: int | None = None, request: Request = None,
+def update_category(cat_id: int, body: dict, request: Request,
                     db: Session = Depends(get_db), admin=Depends(get_current_admin)):
+    """更新分类（接收 JSON 请求体）。"""
     cat = category_repo.get_by_id(db, cat_id)
     if cat is None:
         raise NotFoundError(f"分类 id={cat_id} 不存在")
+
     fields = {}
-    if name is not None:
-        fields["name"] = name
-    if color is not None:
-        fields["color"] = color
-    if sort_order is not None:
-        fields["sort_order"] = sort_order
+    if "name" in body and body["name"] is not None:
+        fields["name"] = body["name"]
+    if "color" in body and body["color"] is not None:
+        fields["color"] = body["color"]
+    if "sort_order" in body and body["sort_order"] is not None:
+        fields["sort_order"] = body["sort_order"]
     if fields:
         cat = category_repo.update(db, cat, **fields)
     _audit(db, admin.id, "update", "category", cat.id)
@@ -222,7 +223,27 @@ def list_items(
         {"total": total, "page": page, "page_size": page_size,
          "items": [{"id": i.id, "canonical_name": i.canonical_name,
                      "city_id": i.city_id, "category_id": i.category_id,
-                     "source": i.source, "verified": i.verified} for i in items]},
+                     "source": i.source, "verified": i.verified,
+                     "definition": i.definition,
+                     "processing_method": i.processing_method,
+                     "disposal_notes": i.disposal_notes} for i in items]},
+        getattr(request.state, "request_id", ""),
+    )
+
+
+@router.get("/items/{item_id}")
+def get_item(item_id: int, request: Request, db: Session = Depends(get_db)):
+    """获取条目详情。"""
+    item = item_repo.get_by_id(db, item_id)
+    if item is None:
+        raise NotFoundError(f"条目 id={item_id} 不存在")
+    return _ok(
+        {"id": item.id, "canonical_name": item.canonical_name,
+         "city_id": item.city_id, "category_id": item.category_id,
+         "source": item.source, "verified": item.verified,
+         "definition": item.definition,
+         "processing_method": item.processing_method,
+         "disposal_notes": item.disposal_notes},
         getattr(request.state, "request_id", ""),
     )
 
